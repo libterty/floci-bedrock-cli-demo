@@ -226,7 +226,7 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make demo KEEP_RUNNING=1` | Runs `floci-up`, `tf-apply`, `tf-check`, `run`, then stops with Floci and the resources still up, and prints the next steps. Use it to demo the AWS CLI commands in [demo-runbook.md](demo-runbook.md) section 4 |
 | `make demo-finish` | Continues from that steady state: `tf-destroy`, then `floci-down`. Fails with a message, changing nothing, when no Floci from this repo is running or the state is empty |
 | `make aws-env` | Prints the `export` lines that point the AWS CLI at Floci: `eval "$(make -s aws-env)"` |
-| `make clean` | Removes Terraform state, provider cache and lock file, and `.floci/` |
+| `make clean` | Removes Terraform state, the provider cache and `.floci/`; keeps the lock file |
 | `make docker-build` | Builds the Floci JVM image `floci-cli-backend:local` from `FLOCI_SRC` and the adapter image `floci-cli:local` from `ADAPTER_SRC`. See [Containers](#containers) |
 | `make docker-up` | Starts the container `floci-bedrock-demo` from `compose.yml`, port on `127.0.0.1:FLOCI_PORT` only, and waits until it is healthy. With another `CLI` it recreates the container |
 | `make docker-login` | Signs in to Claude Code inside the container as uid 1001; `CLI=codex` signs in to Codex. Once per CLI |

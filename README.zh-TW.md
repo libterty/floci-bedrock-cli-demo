@@ -226,7 +226,7 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make demo KEEP_RUNNING=1` | 跑 `floci-up`、`tf-apply`、`tf-check`、`run` 就停，Floci 和資源都留著，並印出接下來的步驟。用來示範 [demo-runbook.zh-TW.md](demo-runbook.zh-TW.md) 第 4 節的 AWS CLI 指令 |
 | `make demo-finish` | 從那個穩定狀態接著跑 `tf-destroy`、`floci-down`。沒有這個 repo 啟動的 Floci 在跑、或 state 是空的時候，印出原因後失敗，不動任何東西 |
 | `make aws-env` | 印出讓 AWS CLI 指向 Floci 的 `export`：`eval "$(make -s aws-env)"` |
-| `make clean` | 刪掉 Terraform state、provider 快取與 lock 檔，以及 `.floci/` |
+| `make clean` | 刪掉 Terraform state、provider 快取與 `.floci/`，保留 lock 檔 |
 | `make docker-build` | 從 `FLOCI_SRC` 建 Floci 的 JVM 映像檔 `floci-cli-backend:local`，再從 `ADAPTER_SRC` 建 adapter 映像檔 `floci-cli:local`。見[容器](#containers) |
 | `make docker-up` | 用 `compose.yml` 啟動容器 `floci-bedrock-demo`，埠只綁 `127.0.0.1:FLOCI_PORT`，等到 healthy 才結束。換了 `CLI` 會重建容器 |
 | `make docker-login` | 在容器裡用 uid 1001 登入 Claude Code；`CLI=codex` 時登入 Codex。每支 CLI 一次 |
