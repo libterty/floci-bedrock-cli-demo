@@ -1,0 +1,40 @@
+name: Docs
+description: Something in the README, runbook or contributing guide is wrong, unclear or missing
+labels:
+- documentation
+body:
+- type: input
+  id: where
+  attributes:
+    label: Where
+    description: File and section, for example `demo-runbook.md`, section 4.5.
+  validations:
+    required: true
+- type: dropdown
+  id: language
+  attributes:
+    label: Which language
+    description: Both languages are kept in sync, so a fix usually changes both.
+    options:
+    - English
+    - Traditional Chinese
+    - Both
+  validations:
+    required: true
+- type: textarea
+  id: what
+  attributes:
+    label: What is wrong or missing
+  validations:
+    required: true
+- type: textarea
+  id: suggestion
+  attributes:
+    label: Suggested wording
+- type: checkboxes
+  id: checks
+  attributes:
+    label: Checks
+    options:
+    - label: I searched the existing issues and this is not a duplicate
+      required: true
