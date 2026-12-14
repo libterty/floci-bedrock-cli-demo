@@ -69,6 +69,8 @@ CLI="${CLI:-claude}"
 if [ "$DOCKER" = 1 ]; then
   if ! docker info >/dev/null 2>&1; then
     bad "Docker 沒有在跑" "啟動 Docker Desktop 或 OrbStack"
+  elif ! docker compose version >/dev/null 2>&1; then
+    bad "找不到 docker compose" "安裝 Docker Compose plugin（Docker Desktop 與 OrbStack 都內建）"
   elif ! docker image inspect "$FLOCI_CLI_IMAGE" >/dev/null 2>&1; then
     bad "找不到 image $FLOCI_CLI_IMAGE" "make docker-build"
   else
@@ -141,7 +143,9 @@ echo
 echo "執行環境"
 
 if nc -z 127.0.0.1 "$FLOCI_PORT" 2>/dev/null; then
-  if [ "$DOCKER" = 1 ] && [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" = true ]; then
+  # 容器在跑還不夠：要確認占用這個埠的就是它，不是別的程式。
+  container_port="$(docker port "$CONTAINER" 4566/tcp 2>/dev/null | awk -F: 'NR==1 {print $NF}')"
+  if [ "$DOCKER" = 1 ] && [ "$container_port" = "$FLOCI_PORT" ]; then
     ok "埠 $FLOCI_PORT 是容器 $CONTAINER"
   elif [ -f "$ROOT/.floci/floci.pid" ] && kill -0 "$(cat "$ROOT/.floci/floci.pid")" 2>/dev/null; then
     warn "埠 $FLOCI_PORT 已經有這個 repo 啟動的 Floci" "要重新開始先跑 make floci-down"
