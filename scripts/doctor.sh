@@ -59,7 +59,20 @@ else
   warn "找不到 go" "只有要自己建 agent-cli-adapters 時才需要"
 fi
 
-if command -v claude >/dev/null 2>&1; then
+# CLI=codex 時檢查 codex，否則檢查 claude；跟 Makefile 的 CLI 開關一致。
+CLI="${CLI:-claude}"
+if [ "$CLI" = codex ]; then
+  if command -v codex >/dev/null 2>&1; then
+    ok "codex $(codex --version 2>/dev/null | head -n1)"
+    if codex login status >/dev/null 2>&1; then
+      ok "Codex 已登入（codex login status）"
+    else
+      bad "Codex 沒有登入" "先跑 codex login"
+    fi
+  else
+    bad "找不到 codex" "安裝 Codex CLI 並登入，確認 codex 在 PATH 上"
+  fi
+elif command -v claude >/dev/null 2>&1; then
   ok "claude $(claude --version 2>/dev/null | head -n1)"
   warn "Claude Code 登入狀態無法自動檢查" "demo 前先手動跑一次 claude，確認不用重新登入"
 else

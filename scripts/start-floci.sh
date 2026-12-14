@@ -12,7 +12,9 @@ STATE_DIR="$(cd "$(dirname "$0")/.." && pwd)/.floci"
 [[ -f "$FLOCI_JAR" ]] || { echo "Floci JAR not found: $FLOCI_JAR" >&2; exit 1; }
 ADAPTER_BIN="$(cd "$(dirname "$ADAPTER_BIN")" && pwd)/$(basename "$ADAPTER_BIN")"
 [[ -x "$ADAPTER_BIN" ]] || { echo "adapter not executable: $ADAPTER_BIN" >&2; exit 1; }
-command -v claude >/dev/null || { echo "claude CLI not on PATH; install and sign in first" >&2; exit 1; }
+# CLI_ARGS 的第一個參數就是 adapter 要跑的 CLI（claude 或 codex）。
+CLI_NAME="${CLI_ARGS%%,*}"
+command -v "$CLI_NAME" >/dev/null || { echo "$CLI_NAME CLI not on PATH; install and sign in first" >&2; exit 1; }
 if nc -z 127.0.0.1 "$FLOCI_PORT" 2>/dev/null; then
   echo "port $FLOCI_PORT is already in use" >&2
   exit 1

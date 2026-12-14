@@ -1,0 +1,8 @@
+{
+  "converse": {
+    "system": [{"text": "Answer in one short sentence."}],
+    "messages": [
+      {"role": "user", "content": [{"text": "What color is a clear daytime sky?"}]}
+    ]
+  }
+}
