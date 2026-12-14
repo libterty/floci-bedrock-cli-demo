@@ -1,0 +1,98 @@
+name: Bug
+description: Something in this demo does not work as the README or runbook says
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: The README and runbook describe the expected behavior. If the problem is in Floci or agent-cli-adapters rather than this repo, the links on the previous page are the better place; if you are not sure, report it here.
+- type: textarea
+  id: what
+  attributes:
+    label: What happened
+    description: What you saw. Paste errors and logs in the field below.
+  validations:
+    required: true
+- type: textarea
+  id: expected
+  attributes:
+    label: What you expected
+    description: Name the README or runbook section if it describes this.
+  validations:
+    required: true
+- type: textarea
+  id: steps
+  attributes:
+    label: Steps to reproduce
+    description: Numbered commands, starting from a clean checkout. If it does not reproduce every time, say how often.
+    placeholder: "1. make venv\n2. make doctor\n3. make demo"
+  validations:
+    required: true
+- type: dropdown
+  id: regression
+  attributes:
+    label: Did it work before?
+    options:
+    - It worked before and broke recently
+    - It never worked
+    - I do not know
+  validations:
+    required: true
+- type: dropdown
+  id: step
+  attributes:
+    label: Which step
+    options:
+    - make doctor
+    - floci-up / floci-down
+    - Terraform (tf-apply, tf-check, tf-destroy)
+    - Model calls (make run, app/invoke.py)
+    - AWS CLI commands from the runbook
+    - Docs
+    - Other
+  validations:
+    required: true
+- type: dropdown
+  id: cli
+  attributes:
+    label: Which CLI answers the requests
+    options:
+    - Claude Code
+    - Codex
+    - Not related to model calls
+  validations:
+    required: true
+- type: textarea
+  id: versions
+  attributes:
+    label: Versions
+    description: Floci commit (`git -C <floci checkout> rev-parse --short HEAD`), agent-cli-adapters version, `claude --version` or `codex --version`, Terraform, AWS CLI, OS.
+    placeholder: |
+      Floci: <commit>
+      agent-cli-adapters: v0.2.2
+      Claude Code: <version>
+      Terraform: <version>
+      AWS CLI: <version>
+      OS: macOS <version>
+  validations:
+    required: true
+- type: textarea
+  id: doctor
+  attributes:
+    label: Output of make doctor
+    render: shell
+- type: textarea
+  id: logs
+  attributes:
+    label: Errors and logs
+    description: Command output and the relevant part of `.floci/floci.log`. Remove account IDs, keys, tokens and personal data before pasting.
+    render: shell
+- type: checkboxes
+  id: checks
+  attributes:
+    label: Checks
+    options:
+    - label: I searched the existing issues and this is not a duplicate
+      required: true
+    - label: I removed account IDs, keys, tokens and personal data from everything I pasted
+      required: true

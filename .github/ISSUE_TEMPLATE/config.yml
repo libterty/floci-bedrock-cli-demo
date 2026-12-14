@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+- name: Floci bugs and feature requests
+  url: https://github.com/floci-io/floci/issues
+  about: Problems in Floci itself, such as a wrong API response, a missing operation or a startup error.
+- name: agent-cli-adapters bugs and feature requests
+  url: https://github.com/maxkuo-gc/agent-cli-adapters/issues
+  about: Problems in the adapter, such as a rejected request or a CLI that is not driven correctly.

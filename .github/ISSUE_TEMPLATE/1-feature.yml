@@ -1,0 +1,52 @@
+name: Feature
+description: Propose a new capability or a change to how the demo works
+labels:
+- enhancement
+body:
+- type: markdown
+  attributes:
+    value: One issue per change. If the change needs Floci or agent-cli-adapters to change first, say so under "Depends on".
+- type: textarea
+  id: why
+  attributes:
+    label: Why
+    description: Who runs into what problem, and what happens if we do nothing. Describe the problem, not the solution.
+    placeholder: "- A new team member cannot try the demo with Codex because ..."
+  validations:
+    required: true
+- type: textarea
+  id: what
+  attributes:
+    label: What to change
+    description: A short list of what is in scope.
+  validations:
+    required: true
+- type: textarea
+  id: not
+  attributes:
+    label: Out of scope
+    description: Nearby changes someone could assume are included but are not.
+- type: textarea
+  id: deps
+  attributes:
+    label: Depends on
+    description: Issues or PRs this needs, here or in other repositories (for example `floci-io/floci#N`). Write "none" if there are none.
+  validations:
+    required: true
+- type: textarea
+  id: done
+  attributes:
+    label: Done when
+    description: How we will know it works.
+    value: |
+      - [ ] `make demo` runs end to end
+      - [ ] English and Traditional Chinese docs updated together
+  validations:
+    required: true
+- type: checkboxes
+  id: checks
+  attributes:
+    label: Checks
+    options:
+    - label: I searched the existing issues and this is not a duplicate
+      required: true

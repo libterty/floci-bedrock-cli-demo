@@ -1,0 +1,70 @@
+**English** | [繁體中文](CONTRIBUTING.zh-TW.md)
+
+# Contributing
+
+Thanks for helping. This repository is a small demo: Terraform and boto3 against a local [Floci](https://github.com/floci-io/floci) whose Bedrock Runtime `cli` backend hands requests to [agent-cli-adapters](https://github.com/maxkuo-gc/agent-cli-adapters). Keep changes small and keep the demo easy to follow.
+
+## Where to report what
+
+| Problem | Where |
+|---|---|
+| This repo's Terraform, scripts, `app/invoke.py`, Makefile or docs | An issue here |
+| Floci itself (wrong API response, missing operation, startup error) | [floci-io/floci issues](https://github.com/floci-io/floci/issues) |
+| agent-cli-adapters (request rejected, CLI not driven correctly) | [agent-cli-adapters issues](https://github.com/maxkuo-gc/agent-cli-adapters/issues) |
+| A security problem | Do not open a public issue. Contact the maintainer privately |
+
+Not sure which one it is? Open an issue here with the output of `make doctor` and the relevant part of `.floci/floci.log`, and we will move it.
+
+## Before you start
+
+- For anything beyond a typo, open an issue first so we can agree on the scope.
+- One topic per pull request. A fix and an unrelated docs change go in separate PRs.
+
+## Set up
+
+Follow [Requirements](README.md#requirements) and [Build the prerequisites](README.md#build-the-prerequisites) in the README, then:
+
+```bash
+make venv
+make doctor
+```
+
+`make doctor` must end with `可以 demo` ("ready to demo").
+
+## Making changes
+
+- **Docs come in two languages.** `README.md` and `README.zh-TW.md`, `demo-runbook.md` and `demo-runbook.zh-TW.md`, `CONTRIBUTING.md` and `CONTRIBUTING.zh-TW.md` are kept in sync: same sections, same order, identical commands and code blocks. Update both in the same PR. The Chinese text uses Taiwan Traditional Chinese.
+- **No secrets or personal data.** Use `test`/`test` as AWS keys and placeholders such as `<account>` and `<id>` in sample output. Never paste real account IDs, keys, tokens or sign-in files.
+- **No em dash** (U+2014) in any file. Use a colon, comma or period.
+- **Keep the demo honest.** If something only works with a workaround or after a Floci change, say so in the docs.
+- **Floci binds to `127.0.0.1` only.** Do not change scripts or docs to publish its port on other interfaces: anyone who reaches it can send requests on your Claude Code sign-in.
+
+## Checks before opening a pull request
+
+```bash
+shellcheck scripts/*.sh
+python3 -m py_compile app/invoke.py
+terraform -chdir=terraform fmt -check -recursive
+terraform -chdir=terraform init -backend=false -input=false
+terraform -chdir=terraform validate
+git grep -n $'\xe2\x80\x94' || echo "no em dash"
+```
+
+If your change touches the demo flow (Makefile, scripts, Terraform or `app/invoke.py`), also run it end to end:
+
+```bash
+make demo
+```
+
+`make demo` calls the model 4 times on your own Claude Code subscription. Say in the PR what you ran and what you saw.
+
+## Commits and pull requests
+
+- [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`. English, imperative, no trailing period, for example `fix: stop Floci only after tf-destroy succeeds`.
+- After a PR is open, push fixes as new commits. Do not force-push.
+- Describe what changed, why, and how you verified it.
+- Pull requests are reviewed by Greptile. Reply to each review thread with the commit that fixes it, or the reason not to change it.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

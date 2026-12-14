@@ -1,0 +1,41 @@
+name: Chore
+description: Tooling, dependencies, version bumps and other work that does not change what the demo does
+body:
+- type: dropdown
+  id: kind
+  attributes:
+    label: Kind
+    options:
+    - Version bump (Floci, agent-cli-adapters, Terraform provider, boto3)
+    - Scripts and Makefile
+    - Repository settings and templates
+    - Other
+  validations:
+    required: true
+- type: textarea
+  id: why
+  attributes:
+    label: Why
+    description: What is inconvenient or about to break, or which deadline applies (for example a model being retired).
+  validations:
+    required: true
+- type: textarea
+  id: what
+  attributes:
+    label: What to change
+  validations:
+    required: true
+- type: textarea
+  id: done
+  attributes:
+    label: Done when
+    description: For example `make doctor` and `make demo` pass with the new version.
+  validations:
+    required: true
+- type: checkboxes
+  id: checks
+  attributes:
+    label: Checks
+    options:
+    - label: I searched the existing issues and this is not a duplicate
+      required: true
