@@ -1,4 +1,9 @@
 # 用法：make demo FLOCI_JAR=... ADAPTER_BIN=...
+
+# demo 的每一步都依賴前一步（Floci 要先起來、資源要先刪才能停 Floci），
+# 所以即使用 make -j 或 MAKEFLAGS 開平行，這個 Makefile 也一律依序執行。
+.NOTPARALLEL:
+
 FLOCI_PORT ?= 4566
 ENDPOINT   := http://localhost:$(FLOCI_PORT)
 TF         := terraform -chdir=terraform
