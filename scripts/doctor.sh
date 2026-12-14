@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# 檢查 demo 需要的工具、版本、檔案與埠。只讀不寫，可以重複跑。
+set -uo pipefail
+
+FLOCI_PORT="${FLOCI_PORT:-4566}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+fails=0
+warns=0
+
+ok()   { printf '  [OK]   %s\n' "$1"; }
+bad()  { printf '  [FAIL] %s\n         %s\n' "$1" "$2"; fails=$((fails + 1)); }
+warn() { printf '  [WARN] %s\n         %s\n' "$1" "$2"; warns=$((warns + 1)); }
+
+# version_ge 1.15.8 1.6 -> true when the first version is at least the second.
+version_ge() {
+  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)" = "$2" ]
+}
+
+echo "工具"
+
+JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
+if command -v "$JAVA" >/dev/null 2>&1; then
+  java_major="$("$JAVA" -version 2>&1 | awk -F'"' '/version/ {print $2; exit}' | cut -d. -f1)"
+  if [ "${java_major:-0}" -ge 25 ] 2>/dev/null; then
+    ok "Java $java_major ($JAVA)"
+  else
+    bad "Java ${java_major:-unknown} ($JAVA)" \
+        "需要 25：export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
+  fi
+else
+  bad "找不到 java" "安裝 JDK 25，並設定 JAVA_HOME"
+fi
+
+if command -v terraform >/dev/null 2>&1; then
+  tf_version="$(terraform -version 2>/dev/null | awk 'NR==1 {sub(/^v/, "", $2); print $2}')"
+  if version_ge "${tf_version:-0}" 1.6; then
+    ok "Terraform $tf_version"
+  else
+    bad "Terraform ${tf_version:-unknown}" "需要 1.6 以上"
+  fi
+else
+  bad "找不到 terraform" "brew install terraform"
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+  py_version="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+  if version_ge "$py_version" 3.9; then
+    ok "Python $py_version"
+  else
+    bad "Python $py_version" "需要 3.9 以上"
+  fi
+else
+  bad "找不到 python3" "安裝 Python 3.9 以上"
+fi
+
+if command -v go >/dev/null 2>&1; then
+  ok "Go $(go env GOVERSION 2>/dev/null)（只有建 adapter 時需要）"
+else
+  warn "找不到 go" "只有要自己建 agent-cli-adapters 時才需要"
+fi
+
+if command -v claude >/dev/null 2>&1; then
+  ok "claude $(claude --version 2>/dev/null | head -n1)"
+  warn "Claude Code 登入狀態無法自動檢查" "demo 前先手動跑一次 claude，確認不用重新登入"
+else
+  bad "找不到 claude" "安裝 Claude Code 並登入，確認 claude 在 PATH 上"
+fi
+
+if command -v nc >/dev/null 2>&1; then
+  ok "nc"
+else
+  bad "找不到 nc" "啟動腳本用它等 Floci 開埠"
+fi
+
+echo
+echo "檔案"
+
+if [ -z "${FLOCI_JAR:-}" ]; then
+  bad "FLOCI_JAR 沒有設定" "export FLOCI_JAR=~/workspace/tools/floci-main/target/quarkus-app/quarkus-run.jar"
+elif [ -f "$FLOCI_JAR" ]; then
+  ok "FLOCI_JAR $FLOCI_JAR"
+else
+  bad "FLOCI_JAR 不存在：$FLOCI_JAR" "照 demo-runbook.md 1.2 從 main 建 Floci"
+fi
+
+if [ -z "${ADAPTER_BIN:-}" ]; then
+  bad "ADAPTER_BIN 沒有設定" "export ADAPTER_BIN=~/bin/agent-cli-adapters"
+elif [ -x "$ADAPTER_BIN" ]; then
+  ok "ADAPTER_BIN $ADAPTER_BIN"
+else
+  bad "ADAPTER_BIN 不存在或不能執行：$ADAPTER_BIN" "照 demo-runbook.md 1.3 建 agent-cli-adapters"
+fi
+
+if [ -x "$ROOT/.venv/bin/python" ] && "$ROOT/.venv/bin/python" -c 'import boto3' >/dev/null 2>&1; then
+  ok "Python 虛擬環境（boto3 已安裝）"
+else
+  bad "Python 虛擬環境沒有建好" "make venv"
+fi
+
+echo
+echo "執行環境"
+
+if nc -z 127.0.0.1 "$FLOCI_PORT" 2>/dev/null; then
+  if [ -f "$ROOT/.floci/floci.pid" ] && kill -0 "$(cat "$ROOT/.floci/floci.pid")" 2>/dev/null; then
+    warn "埠 $FLOCI_PORT 已經有這個 repo 啟動的 Floci" "要重新開始先跑 make floci-down"
+  else
+    bad "埠 $FLOCI_PORT 被別的程式占用" "停掉它，或每個 make 都加 FLOCI_PORT=4599"
+  fi
+else
+  ok "埠 $FLOCI_PORT 可以用"
+fi
+
+if [ -d "$ROOT/terraform/.terraform" ]; then
+  ok "Terraform provider 已下載"
+else
+  warn "Terraform provider 還沒下載" "第一次 make tf-apply 會下載，現場網路慢的話先跑一次 make tf-init"
+fi
+
+echo
+if [ "$fails" -eq 0 ]; then
+  echo "可以 demo（$warns 個提醒）"
+  exit 0
+fi
+echo "有 $fails 項要先處理（$warns 個提醒）"
+exit 1
