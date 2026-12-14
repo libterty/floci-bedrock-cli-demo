@@ -182,6 +182,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | Claude Code | `claude` 在 `PATH` 上，而且已經登入 |
 | Codex CLI | 只有 `CLI=codex` 時需要：`codex` 在 `PATH` 上，而且已經登入（實測 0.174.0） |
 | `nc` | `make doctor` 與 `make floci-up` 用它檢查埠 |
+| Docker | 只有 `DOCKER=1` 時需要：Docker 與 Compose v2（實測 OrbStack）；見[容器](#containers) |
 
 Floci 最新正式版 2.6.0 不含 `cli` backend，要從 main 建 JAR。
 
@@ -226,6 +227,12 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make demo-finish` | 從那個穩定狀態接著跑 `tf-destroy`、`floci-down`。沒有這個 repo 啟動的 Floci 在跑、或 state 是空的時候，印出原因後失敗，不動任何東西 |
 | `make aws-env` | 印出讓 AWS CLI 指向 Floci 的 `export`：`eval "$(make -s aws-env)"` |
 | `make clean` | 刪掉 Terraform state、provider 快取與 lock 檔，以及 `.floci/` |
+| `make docker-build` | 從 `FLOCI_SRC` 建 Floci 的 JVM 映像檔 `floci-cli-backend:local`，再從 `ADAPTER_SRC` 建 adapter 映像檔 `floci-cli:local`。見[容器](#containers) |
+| `make docker-up` | 用 `compose.yml` 啟動容器 `floci-bedrock-demo`，埠只綁 `127.0.0.1:FLOCI_PORT`，等到 healthy 才結束。換了 `CLI` 會重建容器 |
+| `make docker-login` | 在容器裡用 uid 1001 登入 Claude Code；`CLI=codex` 時登入 Codex。每支 CLI 一次 |
+| `make docker-status` | 看容器裡 CLI 的登入狀態 |
+| `make docker-down` | 刪掉容器與它的 Floci 資料；登入資料的 volume `floci-bedrock-demo-logins` 留著 |
+| `make demo DOCKER=1` | 步驟一樣，只是用 `docker-up`、`docker-down` 取代 `floci-up`、`floci-down`。`KEEP_RUNNING=1`、`make demo-finish` 與 `make doctor` 也吃 `DOCKER=1` |
 
 想分開跑：
 
@@ -248,12 +255,17 @@ make floci-down
 | `JAVA_HOME` | 未設定時用 `PATH` 上的 `java` | `make doctor`、`make floci-up` | 必須是 JDK 25 |
 | `FLOCI_PORT` | `4566` | Makefile、scripts | 每個 make 指令都要帶；Terraform 與 `make run` 用它組出 endpoint |
 | `CLI` | `claude` | Makefile、`make doctor` | 設成 `codex` 時整個 demo 改用 Codex：`make doctor` 檢查的 CLI、`CLI_ARGS` 與 `PLAIN_MODEL` 都會跟著換。見[改用 Codex](#use-codex-instead) |
-| `CLI_ARGS` | `claude,--model,sonnet`；`CLI=codex` 時是 `codex,--model,gpt-6-sol` | `make floci-up` | 以 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS` 傳給 Floci；不要拿掉 `--model`（見[已知限制](#known-limitations)） |
+| `CLI_ARGS` | `claude,--model,sonnet`；`CLI=codex` 時是 `codex,--model,gpt-6-sol`。`DOCKER=1` 時另外帶登入資料夾給 adapter：`claude,--claude-config-dir,/app/cli-logins/claude,--model,sonnet` 或 `codex,--codex-home,/app/cli-logins/codex,--model,gpt-6-sol` | `make floci-up`、`make docker-up` | 以 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS` 傳給 Floci；不要拿掉 `--model`（見[已知限制](#known-limitations)） |
 | `KEEP_RUNNING` | 未設定 | `make demo` | 設成 `1` 時跑完 `run` 就停，Floci 和資源都留著；用 `make demo-finish` 收尾 |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`；`CLI=codex` 時是 `openai.gpt-6-sol` | `make run` | 設定檔 ARN 之後呼叫的一般模型 ID |
 | `PYTHON` | `.venv/bin/python` | `make run` | 執行 `app/invoke.py` 的直譯器 |
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` 會依 `FLOCI_PORT` 設定；只有直接跑腳本時才需要自己設 |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform 用自己的 `region` 變數，預設也是 `us-east-1` |
+| `DOCKER` | 未設定 | `make demo`、`make demo-finish`、`make doctor` | 設成 `1` 時 Floci 改跑在容器裡，不用 JAR；`docker-*` 指令一律用容器。見[容器](#containers) |
+| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | 已經建好 `target/quarkus-app` 的 Floci main checkout |
+| `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters 的 checkout，切在 v0.2.2 |
+| `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Floci JVM 映像檔的 tag |
+| `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`、`make docker-up`、`make doctor` | 容器用的映像檔 tag |
 
 `make floci-up` 另外會設 `FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli` 與 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND`（`ADAPTER_BIN` 的絕對路徑），並在 `.floci/` 裡啟動 Floci，讓它寫出的資料不會弄髒 repo。
 
@@ -293,14 +305,39 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
 <a id="containers"></a>
 ## 容器
 
-官方 Floci 映像檔裡沒有 adapter，也沒有 `claude`，選 `cli` backend 會在啟動時失敗。要用容器，得用 agent-cli-adapters repo 的 `docker/Dockerfile`，以有 `cli` backend 的 Floci 映像檔（例如 `floci/floci:nightly`）當 `FLOCI_IMAGE` 建一個新映像檔，並在容器裡登入 Claude Code（登入資料放在 `/app/cli-logins` volume）。埠只綁 loopback：`-p 127.0.0.1:4566:4566`。這條路徑沒有在這個 repo 實測，建議先用 JAR。
+`DOCKER=1` 改成把 Floci、adapter、Claude Code 與 Codex CLI 放在同一個容器裡跑，不用 JAR。這時主機需要 Docker 與 Compose v2、Terraform、Python 與虛擬環境；demo 當下不需要 JDK，`PATH` 上也不需要 `claude` 或 `codex`。實測環境：OrbStack（arm64）、Floci main `6c2ff3f6d`、agent-cli-adapters v0.2.2、Claude Code 2.1.337、Codex CLI 0.170.0。
+
+映像檔分兩步建，`make docker-build` 一次做完：
+
+1. **Floci 的 JVM 映像檔**：從你的 Floci main checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。Docker Hub 上的 `floci/floci` 都是 native 版，adapter 的 `docker/Dockerfile` 要的是 Floci 的 JVM 映像檔，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
+2. **adapter 映像檔**：從 agent-cli-adapters checkout（`ADAPTER_SRC`，v0.2.2）用它的 `docker/Dockerfile` 建，tag 是 `floci-cli:local`（約 2.27 GB，壓縮後 701 MB），在 Floci 映像檔上加 adapter、Claude Code 與 Codex CLI。
+
+adapter 的容器指南（`docs/guide/guide-container.md` 第 1 步）還是從 PR 分支 `45085fa94` 建 Floci，這一步已經過時：`cli` backend 已經在 Floci main 裡。
+
+```bash
+export FLOCI_SRC=~/workspace/tools/floci-main            # Floci main，已經用 ./mvnw package 建好
+export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # 切在 v0.2.2
+make docker-build              # 第一次要幾分鐘，之後用快取
+make docker-up                 # 容器 floci-bedrock-demo，只綁 127.0.0.1:4566
+make docker-login              # 在容器裡登入 Claude Code，一次就好
+make docker-login CLI=codex    # 在容器裡登入 Codex，一次就好
+make docker-status             # 或 make docker-status CLI=codex
+make doctor DOCKER=1
+make demo DOCKER=1             # 或 make demo DOCKER=1 CLI=codex
+```
+
+- **在容器裡用 uid 1001 登入。** 容器用不到主機上的登入。`make docker-login` 執行的是 `docker exec -it -u 1001 floci-bedrock-demo claude auth login`（`CLI=codex` 時是 `codex login --device-auth`）。少了 `-u 1001` 會用 root 寫入登入資料，Floci 讀不到，呼叫會回 `AccessDeniedException`。容器裡沒有瀏覽器：把畫面上的網址貼到自己的瀏覽器開。
+- **登入資料存在 named volume `floci-bedrock-demo-logins`**，是明文檔案。`make docker-down` 與 `make demo DOCKER=1` 都不會刪它，登入一次就好。要完全登出：先 `make docker-down`，再 `docker volume rm floci-bedrock-demo-logins`。
+- **埠只綁 loopback**（`compose.yml` 裡的 `127.0.0.1:${FLOCI_PORT}`）。不要改成 `0.0.0.0`，也不要用 `--network host`：連得到這個埠的人都能用你的訂閱。
+- **換 CLI 會重建容器。** `make docker-up CLI=codex`（或任何帶 `DOCKER=1 CLI=codex` 的指令）會用 Codex 的 `CLI_ARGS` 重新啟動容器，兩支 CLI 的登入都還在 volume 裡。
+- `make demo DOCKER=1` 最後會跑 `docker-down`，把容器刪掉。之後 `make docker-up` 就能再啟動，登入還在。
 
 <a id="security"></a>
 ## 安全
 
 - 連得到 Floci 埠的人都能用你的登入送請求。不要把 `QUARKUS_HTTP_HOST` 改成 `0.0.0.0`。
 - 金鑰一律用 `test`／`test`，不要把真的 AWS 金鑰放進這個 repo。
-- 用完執行 `make floci-down`。
+- 用完執行 `make floci-down`（或 `make docker-down`）。
 - 訂閱的 5 小時與每週額度跟你平常用 Claude Code 共用。
 
 <a id="license"></a>

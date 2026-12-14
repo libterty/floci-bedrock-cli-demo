@@ -182,6 +182,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | Claude Code | `claude` on `PATH` and signed in |
 | Codex CLI | Only with `CLI=codex`: `codex` on `PATH` and signed in (tested with 0.174.0) |
 | `nc` | Used by `make doctor` and `make floci-up` to check the port |
+| Docker | Only with `DOCKER=1`: Docker with Compose v2 (tested with OrbStack); see [Containers](#containers) |
 
 The latest Floci release, 2.6.0, does not include the `cli` backend, so build the JAR from main.
 
@@ -226,6 +227,12 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make demo-finish` | Continues from that steady state: `tf-destroy`, then `floci-down`. Fails with a message, changing nothing, when no Floci from this repo is running or the state is empty |
 | `make aws-env` | Prints the `export` lines that point the AWS CLI at Floci: `eval "$(make -s aws-env)"` |
 | `make clean` | Removes Terraform state, provider cache and lock file, and `.floci/` |
+| `make docker-build` | Builds the Floci JVM image `floci-cli-backend:local` from `FLOCI_SRC` and the adapter image `floci-cli:local` from `ADAPTER_SRC`. See [Containers](#containers) |
+| `make docker-up` | Starts the container `floci-bedrock-demo` from `compose.yml`, port on `127.0.0.1:FLOCI_PORT` only, and waits until it is healthy. With another `CLI` it recreates the container |
+| `make docker-login` | Signs in to Claude Code inside the container as uid 1001; `CLI=codex` signs in to Codex. Once per CLI |
+| `make docker-status` | Shows the sign-in state of the CLI inside the container |
+| `make docker-down` | Removes the container and its Floci data; keeps the sign-in volume `floci-bedrock-demo-logins` |
+| `make demo DOCKER=1` | The same steps with `docker-up` and `docker-down` in place of `floci-up` and `floci-down`. `KEEP_RUNNING=1`, `make demo-finish` and `make doctor` take `DOCKER=1` too |
 
 To run the steps separately:
 
@@ -248,12 +255,17 @@ make floci-down
 | `JAVA_HOME` | unset: `java` on `PATH` | `make doctor`, `make floci-up` | Must be JDK 25 |
 | `FLOCI_PORT` | `4566` | Makefile, scripts | Pass it to every make command; Terraform and `make run` build the endpoint from it |
 | `CLI` | `claude` | Makefile, `make doctor` | `codex` switches the whole demo to Codex: the CLI `make doctor` checks, `CLI_ARGS` and `PLAIN_MODEL`. See [Use Codex instead](#use-codex-instead) |
-| `CLI_ARGS` | `claude,--model,sonnet`; `codex,--model,gpt-6-sol` with `CLI=codex` | `make floci-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`; do not drop `--model` (see [Known limitations](#known-limitations)) |
+| `CLI_ARGS` | `claude,--model,sonnet`; `codex,--model,gpt-6-sol` with `CLI=codex`. With `DOCKER=1` it also points the adapter at the sign-in folder: `claude,--claude-config-dir,/app/cli-logins/claude,--model,sonnet` or `codex,--codex-home,/app/cli-logins/codex,--model,gpt-6-sol` | `make floci-up`, `make docker-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`; do not drop `--model` (see [Known limitations](#known-limitations)) |
 | `KEEP_RUNNING` | unset | `make demo` | `1` stops after `run` and leaves Floci and the resources up; finish with `make demo-finish` |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`; `openai.gpt-6-sol` with `CLI=codex` | `make run` | The plain model ID called after the profile ARN |
 | `PYTHON` | `.venv/bin/python` | `make run` | Interpreter for `app/invoke.py` |
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` sets it from `FLOCI_PORT`; set it yourself only when running the script directly |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform uses its own `region` variable, also `us-east-1` |
+| `DOCKER` | unset | `make demo`, `make demo-finish`, `make doctor` | `1` runs Floci in the container instead of the JAR; `docker-*` targets always use the container. See [Containers](#containers) |
+| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | Floci main checkout with `target/quarkus-app` built |
+| `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters checkout, at v0.2.2 |
+| `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Tag of the Floci JVM image |
+| `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`, `make docker-up`, `make doctor` | Tag of the image the container runs |
 
 `make floci-up` also sets `FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli` and `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND` (the absolute `ADAPTER_BIN` path), and starts Floci inside `.floci/` so the data it writes stays out of the repo.
 
@@ -293,14 +305,39 @@ These wait on Floci fixes.
 <a id="containers"></a>
 ## Containers
 
-The official Floci image contains neither the adapter nor `claude`, so choosing the `cli` backend fails at startup. To use a container, build a new image from `docker/Dockerfile` in the agent-cli-adapters repo, with a Floci image that has the `cli` backend (for example `floci/floci:nightly`) as `FLOCI_IMAGE`, and sign in to Claude Code inside the container (sign-in data lives in the `/app/cli-logins` volume). Bind the port to loopback only: `-p 127.0.0.1:4566:4566`. This path has not been tested in this repo; start with the JAR.
+`DOCKER=1` runs Floci, the adapter, Claude Code and the Codex CLI in one container instead of the JAR. The host then needs Docker with Compose v2, Terraform, Python and the venv, but no JDK at demo time and no `claude` or `codex` on `PATH`. Tested on OrbStack (arm64) with Floci main at `6c2ff3f6d`, agent-cli-adapters v0.2.2, Claude Code 2.1.337 and Codex CLI 0.170.0.
+
+The image is built in two steps, both by `make docker-build`:
+
+1. **Floci JVM image** from your Floci main checkout (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The published `floci/floci` images are native builds, and the adapter's `docker/Dockerfile` expects Floci's JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
+2. **Adapter image** from the agent-cli-adapters checkout (`ADAPTER_SRC`, at v0.2.2) with its `docker/Dockerfile`, tagged `floci-cli:local` (about 2.27 GB, 701 MB compressed). It adds the adapter, Claude Code and the Codex CLI on top of the Floci image.
+
+The adapter's container guide (`docs/guide/guide-container.md`, step 1) still builds Floci from the pull request branch `45085fa94`. That step is outdated: the `cli` backend is in Floci main.
+
+```bash
+export FLOCI_SRC=~/workspace/tools/floci-main            # Floci main, built with ./mvnw package
+export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # checked out at v0.2.2
+make docker-build              # first run: a few minutes; later runs reuse the cache
+make docker-up                 # container floci-bedrock-demo on 127.0.0.1:4566 only
+make docker-login              # sign in to Claude Code inside the container, once
+make docker-login CLI=codex    # sign in to Codex inside the container, once
+make docker-status             # or: make docker-status CLI=codex
+make doctor DOCKER=1
+make demo DOCKER=1             # or: make demo DOCKER=1 CLI=codex
+```
+
+- **Sign in inside the container, as uid 1001.** The container cannot use the sign-in on your host. `make docker-login` runs `docker exec -it -u 1001 floci-bedrock-demo claude auth login` (with `CLI=codex`: `codex login --device-auth`). Without `-u 1001` the sign-in is written as root, Floci cannot read it, and calls return `AccessDeniedException`. There is no browser in the container: open the URL it prints in your own browser.
+- **The sign-in lives in the named volume `floci-bedrock-demo-logins`**, as plain files. `make docker-down` and `make demo DOCKER=1` keep it, so you sign in once. To sign out completely: `make docker-down`, then `docker volume rm floci-bedrock-demo-logins`.
+- **The port is published on loopback only** (`127.0.0.1:${FLOCI_PORT}` in `compose.yml`). Do not change it to `0.0.0.0` or use `--network host`: anyone who reaches the port can use your subscription.
+- **Switching CLI recreates the container.** `make docker-up CLI=codex` (or any target with `DOCKER=1 CLI=codex`) restarts it with Codex's `CLI_ARGS`; both sign-ins stay in the volume.
+- `make demo DOCKER=1` ends with `docker-down`, which removes the container. `make docker-up` starts it again, still signed in.
 
 <a id="security"></a>
 ## Security
 
 - Anyone who can reach the Floci port can send requests with your sign-in. Do not change `QUARKUS_HTTP_HOST` to `0.0.0.0`.
 - Use `test`/`test` as credentials, and never put real AWS keys in this repo.
-- Run `make floci-down` when you are done.
+- Run `make floci-down` (or `make docker-down`) when you are done.
 - Your subscription's 5-hour and weekly quotas are shared with your regular Claude Code use.
 
 <a id="license"></a>
