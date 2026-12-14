@@ -156,7 +156,7 @@ PROFILE_ARN="$(terraform -chdir=terraform output -raw inference_profile_arn)"
 
 `make demo KEEP_RUNNING=1` leaves Floci running and the Terraform resources in place, and prints the next steps. `make -s aws-env` prints the `export` lines for `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID=test`, `AWS_SECRET_ACCESS_KEY=test` and `AWS_DEFAULT_REGION=us-east-1`. If you use `FLOCI_PORT=4599`, add it to both make commands. If `AWS_PROFILE` or `AWS_REGION` is set in your shell, `unset` them first. All commands below run from the repo root; the request files are in `examples/`, and response files go to `out/` (gitignored).
 
-For a Codex demo, start with `make demo KEEP_RUNNING=1 CLI=codex` and use 4.7 in place of 4.3 through 4.5. When you are done, finish the run with 4.8.
+For a Codex demo, start with `make demo KEEP_RUNNING=1 CLI=codex` and use 4.7 in place of 4.3 through 4.5. When you are done, finish the run with 4.9.
 
 ### 4.2 Control plane: models and the inference profile
 
@@ -424,7 +424,52 @@ aws bedrock-runtime invoke-model --model-id "$PROFILE_ARN" \
 aws: [ERROR]: An error occurred (ValidationException) when calling the InvokeModel operation: anthropic_version must be bedrock-2023-05-31.
 ```
 
-### 4.8 Finish the run
+### 4.8 Free-text chat
+
+Define two shell helpers in the same terminal, from the repo directory. Paste the whole block, including the `ask() {` and `chat() {` lines and their closing `}`: pasting only the inner lines sends an empty message, and Floci answers `ValidationException: The last message has no text`.
+
+```bash
+eval "$(make -s aws-env)"
+MODEL=us.anthropic.claude-sonnet-5-5
+
+ask() {
+  aws bedrock-runtime converse --model-id "$MODEL" --cli-read-timeout 330 \
+    --messages "$(jq -n --arg t "$*" '[{role:"user",content:[{text:$t}]}]')" \
+    --query 'output.message.content[0].text' --output text
+}
+
+chat() {
+  local hist='[]' line reply
+  while printf '> ' && IFS= read -r line && [ -n "$line" ]; do
+    hist=$(jq --arg t "$line" '. + [{role:"user",content:[{text:$t}]}]' <<<"$hist")
+    reply=$(aws bedrock-runtime converse --model-id "$MODEL" --cli-read-timeout 330 \
+      --messages "$hist" --query 'output.message.content[0].text' --output text) || return
+    printf '%s\n\n' "$reply"
+    hist=$(jq --arg t "$reply" '. + [{role:"assistant",content:[{text:$t}]}]' <<<"$hist")
+  done
+}
+```
+
+```bash
+ask "What color is a clear daytime sky?"
+chat
+```
+
+- `ask <question>` sends one question and prints the answer. Quote the question when it contains `?`, `*` or other characters the shell expands: zsh, the macOS default, otherwise stops with `no matches found` before `ask` runs.
+- `chat` keeps the conversation: each turn sends the whole history through `converse`, so the model sees the earlier turns. Press Enter on an empty line to leave.
+- With Codex, set `MODEL=openai.gpt-6-sol` before calling them.
+- Each question calls the model through the same `converse` API your application uses, so it spends your subscription quota. Answers take a few seconds to tens of seconds; `--cli-read-timeout 330` keeps the AWS CLI's default 60-second read timeout from cutting them off. The AWS CLI does not stream, so the answer prints when it is complete.
+- agent-cli-adapters flattens a multi-turn conversation into one prompt for the CLI, so long chats are not handled exactly as Bedrock would.
+- The helpers live only in this terminal session; paste them again in a new terminal.
+
+Observed (the question was asked in Chinese: "introduce yourself in one sentence"):
+
+```text
+$ ask 用一句話介紹你自己
+我是基於 Anthropic 的 Claude Agent SDK 打造的 Claude 代理,可以協助你處理寫程式、分析檔案與執行各種終端機任務。
+```
+
+### 4.9 Finish the run
 
 ```bash
 make demo-finish                        # tf-destroy, then floci-down
