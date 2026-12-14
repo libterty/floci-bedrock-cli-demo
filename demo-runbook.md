@@ -156,7 +156,7 @@ PROFILE_ARN="$(terraform -chdir=terraform output -raw inference_profile_arn)"
 
 `make demo KEEP_RUNNING=1` leaves Floci running and the Terraform resources in place, and prints the next steps. `make -s aws-env` prints the `export` lines for `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID=test`, `AWS_SECRET_ACCESS_KEY=test` and `AWS_DEFAULT_REGION=us-east-1`. If you use `FLOCI_PORT=4599`, add it to both make commands. If `AWS_PROFILE` or `AWS_REGION` is set in your shell, `unset` them first. All commands below run from the repo root; the request files are in `examples/`, and response files go to `out/` (gitignored).
 
-For a Codex demo, start with `make demo KEEP_RUNNING=1 CLI=codex` and use 4.7 in place of 4.3 through 4.5. When you are done, finish the run with 4.8.
+For a Codex demo, start with `make demo KEEP_RUNNING=1 CLI=codex` and use 4.7 in place of 4.3 through 4.5. When you are done, finish the run with 4.9.
 
 ### 4.2 Control plane: models and the inference profile
 
@@ -451,11 +451,11 @@ chat() {
 ```
 
 ```bash
-ask What color is a clear daytime sky?
+ask "What color is a clear daytime sky?"
 chat
 ```
 
-- `ask <question>` sends one question and prints the answer.
+- `ask <question>` sends one question and prints the answer. Quote the question when it contains `?`, `*` or other characters the shell expands: zsh, the macOS default, otherwise stops with `no matches found` before `ask` runs.
 - `chat` keeps the conversation: each turn sends the whole history through `converse`, so the model sees the earlier turns. Press Enter on an empty line to leave.
 - With Codex, set `MODEL=openai.gpt-6-sol` before calling them.
 - Each question calls the model through the same `converse` API your application uses, so it spends your subscription quota. Answers take a few seconds to tens of seconds; `--cli-read-timeout 330` keeps the AWS CLI's default 60-second read timeout from cutting them off. The AWS CLI does not stream, so the answer prints when it is complete.

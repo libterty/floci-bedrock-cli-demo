@@ -156,7 +156,7 @@ PROFILE_ARN="$(terraform -chdir=terraform output -raw inference_profile_arn)"
 
 `make demo KEEP_RUNNING=1` 跑完後 Floci 繼續跑、Terraform 資源也留著，最後會印出接下來要做什麼。`make -s aws-env` 印出 `AWS_ENDPOINT_URL`、`AWS_ACCESS_KEY_ID=test`、`AWS_SECRET_ACCESS_KEY=test`、`AWS_DEFAULT_REGION=us-east-1` 的 `export`。用 `FLOCI_PORT=4599` 的話，兩個 make 都要加。終端機裡有設 `AWS_PROFILE` 或 `AWS_REGION` 的話，先 `unset`。以下指令都在 repo 根目錄跑；請求檔放在 `examples/`，回應檔寫到 `out/`（已在 .gitignore）。
 
-用 Codex demo 時，先跑 `make demo KEEP_RUNNING=1 CLI=codex`，4.3 到 4.5 改用 4.7 的指令。示範完照 4.8 收尾。
+用 Codex demo 時，先跑 `make demo KEEP_RUNNING=1 CLI=codex`，4.3 到 4.5 改用 4.7 的指令。示範完照 4.9 收尾。
 
 ### 4.2 Control plane：模型與推論設定檔
 
@@ -451,11 +451,11 @@ chat() {
 ```
 
 ```bash
-ask What color is a clear daytime sky?
+ask "What color is a clear daytime sky?"
 chat
 ```
 
-- `ask <問題>`：送出一個問題並印出回答。
+- `ask <問題>`：送出一個問題並印出回答。問題裡有 `?`、`*` 這類會被 shell 展開的半形符號時要加引號，不然 macOS 預設的 zsh 會在 `ask` 執行前就回 `no matches found`。
 - `chat`：保留對話內容，每一輪都把完整歷史透過 `converse` 送出，所以模型看得到前面的對話。直接按 Enter 送出空白行就離開。
 - 用 Codex 時，先設定 `MODEL=openai.gpt-6-sol` 再呼叫。
 - 每個問題都會透過跟你的應用程式相同的 `converse` API 呼叫模型，所以會用掉訂閱額度。回答要幾秒到幾十秒；加 `--cli-read-timeout 330` 是為了避免 AWS CLI 預設 60 秒的讀取逾時先把它切斷。AWS CLI 不支援串流，所以要等整段回答完成才一次印出來。
