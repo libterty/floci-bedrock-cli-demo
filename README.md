@@ -1,67 +1,50 @@
 **English** | [繁體中文](README.zh-TW.md)
 
-# local-bedrock-floci: develop against Bedrock locally, without waiting for AWS permissions
+<p align="center">
+  <strong>local-bedrock-floci</strong>
+</p>
 
-Terraform creates a Bedrock application inference profile and IAM roles on a local Floci, then boto3 calls `InvokeModel` and `InvokeModelWithResponseStream`. The answers come from your own signed-in Claude Code, and nothing on the path touches AWS.
+<p align="center">
+  <strong>Develop against Bedrock locally, without waiting for AWS permissions.</strong><br />
+  Terraform and boto3 talk to a local Floci, and your own signed-in Claude Code writes the answers.<br />
+  Nothing on the path touches AWS.
+</p>
 
-## Why
+<p align="center">
+  <a href="https://github.com/floci-io/floci"><img src="https://img.shields.io/badge/runs%20on-floci--io%2Ffloci-blue" alt="Runs on Floci"></a>
+  <a href="https://github.com/maxkuo-gc/agent-cli-adapters"><img src="https://img.shields.io/badge/agent--cli--adapters-v0.2.2-555" alt="agent-cli-adapters v0.2.2"></a>
+  <a href="https://developer.hashicorp.com/terraform"><img src="https://img.shields.io/badge/terraform-%3E%3D%201.6-844FBA?logo=terraform&logoColor=white" alt="Terraform >= 1.6"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-%3E%3D%203.9-3776AB?logo=python&logoColor=white" alt="Python >= 3.9"></a>
+  <a href="https://openjdk.org/"><img src="https://img.shields.io/badge/JDK-25-orange" alt="JDK 25"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
+</p>
 
-Calling a model during local development has two blockers today:
+<p align="center">
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#why">Why?</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#make-targets">Make targets</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#known-limitations">Limitations</a> ·
+  <a href="#security">Security</a> ·
+  <a href="#license">License</a>
+</p>
 
-1. **New team members wait for an AWS role.** They need a role with Bedrock invoke permissions and a working aws-vault setup before the agent can run.
-2. **Every local test spends real tokens.** Running evals and retrying prompt changes are all billed per token.
+---
 
-This repo's approach: Floci emulates Bedrock locally, and Bedrock Runtime uses the `cli` backend to hand requests to agent-cli-adapters, which gets the answer from Claude Code. The code changes only `endpoint_url`, and Terraform changes only the provider's `endpoints`.
+<a id="what-is-this"></a>
+## What is this?
 
-## Architecture
+A small demo that lets you build and test code that calls Amazon Bedrock on your own machine. Terraform creates a Bedrock application inference profile, an IAM role and policy, and a log group on a local [Floci](https://github.com/floci-io/floci). Then boto3 calls `InvokeModel` and `InvokeModelWithResponseStream`, and the answers come from your own signed-in Claude Code.
 
-```text
-app/invoke.py (boto3)            terraform/ (hashicorp/aws ~> 6.0)
-  endpoint_url=localhost:4566      endpoints { bedrock, iam, sts, logs }
-          │                                   │
-          ▼                                   ▼
-        Floci  ── bedrock-runtime (backend=cli) ── bedrock control plane (inference profiles, model catalog)
-          │
-          ▼  stdin: Converse JSON, stdout: ConverseStream JSONL
-  agent-cli-adapters v0.2.2 ──► claude (signed in with your own subscription)
-```
+It is for developers who need a model call during local development but do not yet have an AWS role with Bedrock invoke permissions, or who do not want every eval run and prompt retry billed per token.
 
-Use `test`/`test` as the keys; Floci does not check them. By default Floci listens only on `127.0.0.1`.
+Nothing about your code changes shape. The application changes only `endpoint_url`, and Terraform changes only the provider block (`endpoints` plus dummy `test`/`test` keys).
 
-## Requirements
+<a id="quick-start"></a>
+## Quick Start
 
-| Item | Version or notes |
-|---|---|
-| JDK | 25 |
-| Go | To build the adapter |
-| Terraform | 1.6 or later (tested with 1.15.8, provider hashicorp/aws 6.75.0) |
-| Python | 3.9 or later; `make venv` installs boto3 |
-| Claude Code | `claude` on `PATH` and signed in |
-
-The latest Floci release, 2.6.0, does not include the `cli` backend, so build the JAR from main.
-
-## Steps
-
-For the full live demo flow and troubleshooting, see [demo-runbook.md](demo-runbook.md).
-
-### 1. Build Floci (from main)
-
-```bash
-git clone https://github.com/floci-io/floci.git && cd floci
-export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
-export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
-./mvnw -q -DskipTests -Dcheckstyle.skip package   # produces target/quarkus-app/quarkus-run.jar
-```
-
-### 2. Build agent-cli-adapters
-
-```bash
-git clone https://github.com/maxkuo-gc/agent-cli-adapters.git && cd agent-cli-adapters
-git checkout v0.2.2
-go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
-```
-
-### 3. Run the whole flow at once
+You need a Floci JAR built from main and the agent-cli-adapters binary first; see [Build the prerequisites](#build-the-prerequisites).
 
 ```bash
 export FLOCI_JAR=/path/to/floci/target/quarkus-app/quarkus-run.jar
@@ -69,24 +52,15 @@ export ADAPTER_BIN=$HOME/bin/agent-cli-adapters
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 
 make venv
-make doctor        # checks tools, versions, FLOCI_JAR, ADAPTER_BIN and the port
-make demo          # floci-up → tf-apply → tf-check → run → tf-destroy → floci-down
+make doctor
+make demo
 ```
 
-`make demo` calls the model 4 times (InvokeModel and streaming once each, for both the inference profile ARN and a plain model ID), using your Claude Code quota. If port 4566 is taken, add `FLOCI_PORT=4599`. `make doctor` and `make help` print their output in Traditional Chinese.
+`make doctor` checks tools, versions, `FLOCI_JAR`, `ADAPTER_BIN` and the port, and exits non-zero if anything must be fixed first. `make demo` runs `floci-up`, `tf-apply`, `tf-check`, `run`, `tf-destroy` and `floci-down` in order. `make doctor` and `make help` print their output in Traditional Chinese.
 
-To run the steps separately:
+`make demo` calls the model 4 times (InvokeModel and streaming once each, for both the inference profile ARN and a plain model ID), using your Claude Code quota. If port 4566 is taken, add `FLOCI_PORT=4599` to every make command.
 
-```bash
-make floci-up      # starts Floci in the background, log in .floci/floci.log
-make tf-apply      # creates the inference profile, IAM role and policy, log group
-make tf-check      # second plan, should show No changes
-make run           # calls the model
-make tf-destroy
-make floci-down    # stops only the Floci this repo started
-```
-
-### Expected output (from a real run)
+Expected output from `make run` (from a real run):
 
 ```text
 [InvokeModel] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
@@ -102,7 +76,60 @@ make floci-down    # stops only the Floci this repo started
   -> A clear daytime sky is blue.
 ```
 
-## What this repo demonstrates
+For the full live demo flow and troubleshooting, see [demo-runbook.md](demo-runbook.md).
+
+<a id="why"></a>
+## Why?
+
+Calling a model during local development has two blockers today: new team members wait for an AWS role with Bedrock invoke permissions and a working aws-vault setup, and every local test spends real tokens.
+
+| | Real AWS Bedrock | This setup |
+|---|---|---|
+| AWS role with Bedrock invoke permissions | Required | Not needed; keys are `test`/`test` and Floci does not check them |
+| Per-token cost | Billed per token | None; uses your Claude Code subscription quota |
+| Works without reaching AWS | No | Yes (Claude Code itself still needs its own network access) |
+| Same application code | Yes | Yes; only `endpoint_url` changes |
+| Terraform reuse | Yes | Same resources; only the provider block changes |
+| IAM policy enforced on invoke | Yes | No; Floci stores the role and policy but does not check them by default |
+| Answer quality matches the production model | Yes | No; Claude Code's sonnet answers, whatever the `modelId` |
+| Tools and guardrails | Yes | No; verify them in SIT against real Bedrock |
+
+Locally you verify that the path works. Quality, tool loops and content filtering still need real Bedrock.
+
+<a id="architecture"></a>
+## Architecture
+
+```mermaid
+flowchart LR
+    App["app/invoke.py (boto3)"]
+    TF["terraform/ (hashicorp/aws ~> 6.0)"]
+    subgraph Floci ["Floci on 127.0.0.1:4566"]
+        RT["bedrock-runtime (backend=cli)"]
+        CP["bedrock control plane, iam, sts, logs"]
+    end
+    Adapter["agent-cli-adapters v0.2.2"]
+    Claude["claude (your own sign-in)"]
+    App -->|"InvokeModel, InvokeModelWithResponseStream"| RT
+    RT -->|"stdin Converse JSON, stdout ConverseStream JSONL"| Adapter
+    Adapter --> Claude
+    TF -->|"provider endpoints"| CP
+```
+
+`app/invoke.py` stands in for your application's model call, for example an agent's InvokeModel step. The application never runs agent-cli-adapters: Floci starts it for each request. By default Floci listens only on `127.0.0.1`.
+
+Key boto3 settings in `app/invoke.py`:
+
+```python
+boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_name="us-east-1",
+             aws_access_key_id="test", aws_secret_access_key="test",
+             config=Config(read_timeout=330, retries={"total_max_attempts": 1}))
+```
+
+- `read_timeout` must be larger than Floci's `floci.services.bedrock-runtime.cli.request-timeout-seconds` (default 300).
+- `total_max_attempts=1` turns off retries; `max_attempts=1` still makes one extra attempt and spends quota twice.
+
+<a id="what-it-demonstrates"></a>
+## What it demonstrates
 
 | File | Contents | Status |
 |---|---|---|
@@ -111,44 +138,134 @@ make floci-down    # stops only the Floci this repo started
 | `terraform/main.tf` | `aws_cloudwatch_log_group` | Works |
 | `app/invoke.py` | boto3 `invoke_model`, `invoke_model_with_response_stream`, Anthropic Messages body | Works |
 
-Key boto3 settings:
+<a id="requirements"></a>
+## Requirements
 
-```python
-boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_name="us-east-1",
-             aws_access_key_id="test", aws_secret_access_key="test",
-             config=Config(read_timeout=330, retries={"total_max_attempts": 1}))
+| Item | Version or notes |
+|---|---|
+| JDK | 25 |
+| Go | To build the adapter |
+| Terraform | 1.6 or later (tested with 1.15.8, provider hashicorp/aws 6.75.0) |
+| Python | 3.9 or later; `make venv` installs boto3 |
+| Claude Code | `claude` on `PATH` and signed in |
+| `nc` | Used by `make doctor` and `make floci-up` to check the port |
+
+The latest Floci release, 2.6.0, does not include the `cli` backend, so build the JAR from main.
+
+<a id="build-the-prerequisites"></a>
+## Build the prerequisites
+
+Floci JAR, from main:
+
+```bash
+git clone https://github.com/floci-io/floci.git && cd floci
+export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
+export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
+./mvnw -q -DskipTests -Dcheckstyle.skip package
 ```
 
-- `read_timeout` must be larger than Floci's `CLI_REQUEST_TIMEOUT_SECONDS` (default 300).
-- `total_max_attempts=1` turns off retries; `max_attempts=1` still makes one extra attempt and spends quota twice.
+This produces `target/quarkus-app/quarkus-run.jar`; point `FLOCI_JAR` at it.
 
-## Known limitations (waiting on Floci fixes)
+agent-cli-adapters v0.2.2:
 
-1. **With an inference profile ARN, Floci must start with `claude,--model,sonnet`.** Floci passes the profile ARN to the adapter unchanged, and adapter v0.2.2 does not recognize it as a Claude model, so it returns `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`. `scripts/start-floci.sh` passes `--model sonnet` by default, so every request is answered by Claude Code's sonnet, whatever the modelId.
-2. **The inference profile is copied from Sonnet 4.6 for now.** Floci's model catalog does not have `us.anthropic.claude-sonnet-5-5` yet, so `data aws_bedrock_inference_profile` returns `couldn't find resource` when reading it. Once the catalog adds it, change `source_inference_profile_id` in `variables.tf` to `us.anthropic.claude-sonnet-5-5`. Calling `us.anthropic.claude-sonnet-5-5` directly as a plain model ID already works today.
-3. **Invocation logging cannot be enabled.** On Floci, `aws_bedrock_model_invocation_logging_configuration` returns `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`, so this repo only creates the log group. Once Floci supports it, you can add:
+```bash
+git clone https://github.com/maxkuo-gc/agent-cli-adapters.git && cd agent-cli-adapters
+git checkout v0.2.2
+go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
+```
+
+<a id="make-targets"></a>
+## Make targets
+
+| Target | What it does |
+|---|---|
+| `make doctor` | Checks tools, versions, `FLOCI_JAR`, `ADAPTER_BIN`, the Python venv and the port. Read-only, safe to repeat |
+| `make venv` | Creates `.venv` and installs boto3 from `app/requirements.txt` |
+| `make floci-up` | Starts Floci in the background with the `cli` backend; log in `.floci/floci.log` |
+| `make tf-init` | `terraform init` in `terraform/` (downloads the provider the first time) |
+| `make tf-apply` | Runs `tf-init`, then creates the inference profile, IAM role and policy, and log group |
+| `make tf-check` | A second plan with `-detailed-exitcode`; should show No changes |
+| `make run` | Calls the model through the profile ARN and through `PLAIN_MODEL` |
+| `make tf-destroy` | Deletes what Terraform created |
+| `make floci-down` | Stops only the Floci this repo started |
+| `make demo` | `floci-up`, `tf-apply`, `tf-check`, `run`, `tf-destroy`, `floci-down` in order |
+| `make clean` | Removes Terraform state, provider cache and lock file, and `.floci/` |
+
+To run the steps separately:
+
+```bash
+make floci-up
+make tf-apply
+make tf-check
+make run
+make tf-destroy
+make floci-down
+```
+
+<a id="configuration"></a>
+## Configuration
+
+| Variable | Default | Used by | Notes |
+|---|---|---|---|
+| `FLOCI_JAR` | none, required | `make doctor`, `make floci-up` | Path to `quarkus-run.jar` |
+| `ADAPTER_BIN` | none, required | `make doctor`, `make floci-up` | Path to the agent-cli-adapters binary |
+| `JAVA_HOME` | unset: `java` on `PATH` | `make doctor`, `make floci-up` | Must be JDK 25 |
+| `FLOCI_PORT` | `4566` | Makefile, scripts | Pass it to every make command; Terraform and `make run` build the endpoint from it |
+| `CLI_ARGS` | `claude,--model,sonnet` | `make floci-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`; do not drop `--model sonnet` (see [Known limitations](#known-limitations)) |
+| `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5` | `make run` | The plain model ID called after the profile ARN |
+| `PYTHON` | `.venv/bin/python` | `make run` | Interpreter for `app/invoke.py` |
+| `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` sets it from `FLOCI_PORT`; set it yourself only when running the script directly |
+| `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform uses its own `region` variable, also `us-east-1` |
+
+`make floci-up` also sets `FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli` and `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND` (the absolute `ADAPTER_BIN` path), and starts Floci inside `.floci/` so the data it writes stays out of the repo.
+
+Terraform variables live in `terraform/variables.tf`: `floci_endpoint`, `region`, `name_prefix` (default `local-bedrock`) and `source_inference_profile_id` (default `us.anthropic.claude-sonnet-4-6`).
+
+<a id="terraform-state"></a>
+## Terraform state
+
+- The local backend is used: `terraform/terraform.tfstate`, plus `terraform/.terraform/` and `terraform/.terraform.lock.hcl`. All of them are gitignored.
+- Floci keeps resources in memory by default, so stopping it drops them. Run `make tf-destroy` before `make floci-down`; otherwise the state points at resources that no longer exist.
+- `make clean` resets everything: state files, provider cache, lock file and `.floci/`. The next `make tf-apply` downloads the provider again.
+
+<a id="known-limitations"></a>
+## Known limitations
+
+These wait on Floci fixes.
+
+1. **With an inference profile ARN, Floci must start with `claude,--model,sonnet`.** Floci passes the profile ARN to the adapter unchanged, and adapter v0.2.2 does not recognize it as a Claude model, so it returns `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`. `scripts/start-floci.sh` passes `--model sonnet` by default, so every request is answered by Claude Code's sonnet, whatever the modelId. Tracked in Floci [#11053](https://github.com/floci-io/floci/issues/11053), plus a matching adapter change.
+2. **The inference profile is copied from Sonnet 4.6 for now.** Floci's model catalog does not have `us.anthropic.claude-sonnet-5-5` yet, so `data aws_bedrock_inference_profile` returns `couldn't find resource` when reading it. Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` to `us.anthropic.claude-sonnet-5-5`. Calling `us.anthropic.claude-sonnet-5-5` directly as a plain model ID already works today.
+3. **Invocation logging cannot be enabled.** On Floci, `aws_bedrock_model_invocation_logging_configuration` returns `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`, so this repo only creates the log group. Tracked in Floci [#11054](https://github.com/floci-io/floci/issues/11054). Adding the resource below makes apply fail today; once Floci supports it, you can add it, with `aws_iam_role.logging` as a separate role that `bedrock.amazonaws.com` can assume:
 
    ```hcl
-   # Not supported by Floci yet; adding this makes apply fail
    resource "aws_bedrock_model_invocation_logging_configuration" "this" {
      logging_config {
        text_data_delivery_enabled = true
        cloudwatch_config {
          log_group_name = aws_cloudwatch_log_group.invocations.name
-         role_arn       = aws_iam_role.logging.arn # a separate role that bedrock.amazonaws.com can assume
+         role_arn       = aws_iam_role.logging.arn
        }
      }
    }
    ```
 
 4. **The adapter rejects requests that include tools or guardrailConfig.** Locally you only verify that the path works; content filtering and the tool loop still need to be verified in SIT against real Bedrock.
+5. **Answer quality does not match the production model.** Claude Code answers, not the model on Bedrock, so evaluate quality in SIT.
 
-## Can I run it in a container?
+<a id="containers"></a>
+## Containers
 
 The official Floci image contains neither the adapter nor `claude`, so choosing the `cli` backend fails at startup. To use a container, build a new image from `docker/Dockerfile` in the agent-cli-adapters repo, with a Floci image that has the `cli` backend (for example `floci/floci:nightly`) as `FLOCI_IMAGE`, and sign in to Claude Code inside the container (sign-in data lives in the `/app/cli-logins` volume). Bind the port to loopback only: `-p 127.0.0.1:4566:4566`. This path has not been tested in this repo; start with the JAR.
 
+<a id="security"></a>
 ## Security
 
 - Anyone who can reach the Floci port can send requests with your sign-in. Do not change `QUARKUS_HTTP_HOST` to `0.0.0.0`.
+- Use `test`/`test` as credentials, and never put real AWS keys in this repo.
 - Run `make floci-down` when you are done.
 - Your subscription's 5-hour and weekly quotas are shared with your regular Claude Code use.
+
+<a id="license"></a>
+## License
+
+MIT. See [LICENSE](LICENSE).
