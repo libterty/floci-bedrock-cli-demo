@@ -4,7 +4,7 @@
 
 現場示範「用 Terraform 建 Bedrock 資源、程式只換 endpoint，就能在本機呼叫模型，不用等 AWS 權限」。搭配簡報「Floci Bedrock cli 本機開發」使用。
 
-全程約 5 分鐘，會呼叫模型 4 次，用的是你自己的 Claude Code 額度。要改由 Codex 回答，加上 `CLI=codex`（見第 3 節）。
+全程約 5 分鐘，會呼叫模型 4 次，用的是你自己的 Claude Code 額度。要改由 Codex 回答，加上 `CLI=codex`（見第 3 節）。要讓 Floci 跑在容器裡、不用 JAR，見第 9 節。
 
 ## 1. Demo 前一天：準備環境
 
@@ -489,3 +489,49 @@ nc -z 127.0.0.1 4566 && echo "還有服務在 4566" || echo "已清乾淨"
 - Floci 只聽 `127.0.0.1`。不要把 `QUARKUS_HTTP_HOST` 改成 `0.0.0.0`，否則連得到這個 port 的人都能用你的 Claude Code 登入送請求。
 - 憑證一律用 `test`／`test`，不要在這個 repo 放真的 AWS 金鑰。
 - 投影時不要開 `~/.claude` 或任何登入資料的視窗。
+
+## 9. Docker 版
+
+Floci、adapter、Claude Code 與 Codex CLI 都跑在同一個容器裡（`compose.yml`），不用 JAR。`make doctor`、`make demo`、`make demo-finish` 加上 `DOCKER=1` 即可；`docker-*` 指令一律用容器。現場步驟與第 4 節都一樣，只是用 `docker-up`、`docker-down` 取代 `floci-up`、`floci-down`。背景與映像檔大小見 README 的[容器](README.zh-TW.md#containers)。
+
+### 9.1 Demo 前一天：建映像檔並登入
+
+一樣需要 1.2 建好的 Floci（`target/quarkus-app`），以及切在 v0.2.2 的 agent-cli-adapters checkout（1.3）；不需要 `ADAPTER_BIN`，主機上也不需要 `claude`、`codex`。Docker Hub 上的 `floci/floci` 都是 native 版，所以 `make docker-build` 會把你從 Floci main 建好的結果包成 JVM 映像檔。adapter 的容器指南還是從 PR 分支建 Floci，這一步已經過時，Floci main 就有 `cli` backend。
+
+```bash
+cd ~/workspace/me/floci-bedrock-cli-demo
+export FLOCI_SRC=~/workspace/tools/floci-main
+export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters
+make docker-build              # 先建 floci-cli-backend:local，再建 floci-cli:local
+make docker-up                 # 容器 floci-bedrock-demo，只綁 127.0.0.1:4566
+make docker-login              # Claude Code：在瀏覽器開網址，把授權碼貼回來
+make docker-login CLI=codex    # Codex：在瀏覽器開網址，輸入代碼
+make doctor DOCKER=1           # 最後一行要是「可以 demo」
+make demo DOCKER=1             # 預演一次：4 個模型回答，最後容器會被刪掉
+```
+
+`make docker-login` 用 uid 1001 登入（`docker exec -it -u 1001 ...`）。不要直接用 `docker exec` 登入：那樣會用 root 寫入登入資料，Floci 讀不到，呼叫會回 `AccessDeniedException`。登入資料留在 volume `floci-bedrock-demo-logins`，之後 `make docker-up`、`make demo DOCKER=1` 都不用重新登入。
+
+### 9.2 Demo 當天
+
+```bash
+cd ~/workspace/me/floci-bedrock-cli-demo
+make doctor DOCKER=1
+make demo DOCKER=1                             # 或分步：docker-up、tf-apply、tf-check、run、tf-destroy、docker-down
+make demo DOCKER=1 KEEP_RUNNING=1              # 停在穩定狀態，接著示範第 4 節
+make demo-finish DOCKER=1                      # 第 4 節示範完
+```
+
+用 Codex 時，跟第 3 節一樣在 `make doctor`、`make demo` 加 `CLI=codex`。原本的 `tail -f .floci/floci.log` 改成 `docker logs -f floci-bedrock-demo` 看請求。
+
+### 9.3 出問題時
+
+| 症狀 | 原因 | 怎麼處理 |
+|---|---|---|
+| `AccessDeniedException: ... is not signed in on this machine` | 還沒在容器裡登入，或用 root 登入 | `make docker-status`（Codex 加 `CLI=codex`）；沒登入就 `make docker-login`。用 root 登入過的話：`docker exec -u 0 floci-bedrock-demo chown -R 1001:0 /app/cli-logins` |
+| `make docker-build` 失敗，訊息是 `找不到 .../target/quarkus-app` | `FLOCI_SRC` 裡的 Floci 還沒建 | 照 1.2 建好，或把 `FLOCI_SRC` 指到你的 Floci checkout |
+| `make docker-up` 失敗，訊息是 `port is already allocated` | 另一個 Floci 或 LocalStack 占用這個 port | 每個 make 指令都加 `FLOCI_PORT=4599` |
+| 容器一啟動就停，log 說指令沒有安裝 | 映像檔不是建在有 `cli` backend 的 Floci 映像檔上 | 從 Floci main 重跑 `make docker-build` |
+| `make demo-finish DOCKER=1` 說沒有東西在跑 | 容器已經不在了，資源也跟著不見 | 跑 `make clean` 重設 Terraform state |
+
+Demo 結束後要完全登出：先 `make docker-down`，再 `docker volume rm floci-bedrock-demo-logins`。

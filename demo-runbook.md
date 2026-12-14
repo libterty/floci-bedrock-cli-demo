@@ -4,7 +4,7 @@
 
 A live demo of "create Bedrock resources with Terraform, change only the endpoint in the code, and call the model locally without waiting for AWS permissions." Use it together with the "Floci Bedrock cli local development" slides.
 
-The whole demo takes about 5 minutes and calls the model 4 times, using your own Claude Code quota. To have Codex answer instead, add `CLI=codex` (see section 3).
+The whole demo takes about 5 minutes and calls the model 4 times, using your own Claude Code quota. To have Codex answer instead, add `CLI=codex` (see section 3). To run Floci in a container instead of the JAR, see section 9.
 
 ## 1. The day before: prepare the environment
 
@@ -489,3 +489,49 @@ nc -z 127.0.0.1 4566 && echo "還有服務在 4566" || echo "已清乾淨"
 - Floci listens only on `127.0.0.1`. Do not change `QUARKUS_HTTP_HOST` to `0.0.0.0`, or anyone who can reach this port can send requests with your Claude Code sign-in.
 - Always use `test`/`test` as credentials, and never put real AWS keys in this repo.
 - While presenting, do not open `~/.claude` or any window with sign-in data.
+
+## 9. Docker variant
+
+Floci, the adapter, Claude Code and the Codex CLI run in one container (`compose.yml`) instead of the JAR. Add `DOCKER=1` to `make doctor`, `make demo` and `make demo-finish`; the `docker-*` targets always use the container. The steps on stage and section 4 stay the same, with `docker-up` and `docker-down` in place of `floci-up` and `floci-down`. Background and image sizes: README, [Containers](README.md#containers).
+
+### 9.1 The day before: build the image and sign in
+
+You still need the Floci build from 1.2 (`target/quarkus-app`) and an agent-cli-adapters checkout at v0.2.2 (1.3); you do not need `ADAPTER_BIN` or `claude` and `codex` on the host. The published `floci/floci` images are native builds, so `make docker-build` packages your Floci main build as a JVM image. The adapter's container guide still builds Floci from a pull request branch; that step is outdated, Floci main has the `cli` backend.
+
+```bash
+cd ~/workspace/me/floci-bedrock-cli-demo
+export FLOCI_SRC=~/workspace/tools/floci-main
+export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters
+make docker-build              # floci-cli-backend:local, then floci-cli:local
+make docker-up                 # container floci-bedrock-demo on 127.0.0.1:4566 only
+make docker-login              # Claude Code: open the URL in your browser, paste the code back
+make docker-login CLI=codex    # Codex: open the URL in your browser, enter the code
+make doctor DOCKER=1           # the last line must start with 可以 demo
+make demo DOCKER=1             # rehearse once: 4 model answers, the container is removed at the end
+```
+
+`make docker-login` signs in as uid 1001 (`docker exec -it -u 1001 ...`). Do not sign in with a plain `docker exec`: that writes the sign-in as root, Floci cannot read it, and calls return `AccessDeniedException`. The sign-in stays in the volume `floci-bedrock-demo-logins`, so the next `make docker-up` and `make demo DOCKER=1` need no new sign-in.
+
+### 9.2 Demo day
+
+```bash
+cd ~/workspace/me/floci-bedrock-cli-demo
+make doctor DOCKER=1
+make demo DOCKER=1                             # or step by step: docker-up, tf-apply, tf-check, run, tf-destroy, docker-down
+make demo DOCKER=1 KEEP_RUNNING=1              # stop at the steady state for section 4
+make demo-finish DOCKER=1                      # after section 4
+```
+
+For Codex, add `CLI=codex` to `make doctor` and `make demo`, as in section 3. In place of `tail -f .floci/floci.log`, watch the requests with `docker logs -f floci-bedrock-demo`.
+
+### 9.3 When things go wrong
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `AccessDeniedException: ... is not signed in on this machine` | Not signed in inside the container, or signed in as root | `make docker-status` (add `CLI=codex` for Codex); if not signed in, `make docker-login`. If you signed in as root: `docker exec -u 0 floci-bedrock-demo chown -R 1001:0 /app/cli-logins` |
+| `make docker-build` fails with `找不到 .../target/quarkus-app` | Floci is not built in `FLOCI_SRC` | Build it as in 1.2, or point `FLOCI_SRC` at your Floci checkout |
+| `make docker-up` fails with `port is already allocated` | Another Floci or LocalStack uses the port | Add `FLOCI_PORT=4599` to every make command |
+| The container exits right after start, its log says the command is not installed | The image was not built on a Floci image with the `cli` backend | Run `make docker-build` again from Floci main |
+| `make demo-finish DOCKER=1` says nothing is running | The container is already gone, and the resources went with it | Run `make clean` to reset the Terraform state |
+
+To sign out completely after the demo: `make docker-down`, then `docker volume rm floci-bedrock-demo-logins`.

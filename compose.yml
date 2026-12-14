@@ -1,0 +1,20 @@
+# Floci（cli backend）+ agent-cli-adapters + Claude Code / Codex，跑在一個容器裡。
+# 由 Makefile 的 docker-* 目標呼叫，不要直接 docker compose up：CLI_ARGS 由 Makefile 依 CLI 決定。
+# 埠只綁 127.0.0.1：綁在所有介面的話，同網路的人都能透過 Floci 用你的訂閱。
+name: floci-bedrock-demo
+
+services:
+  floci:
+    image: ${FLOCI_CLI_IMAGE:?set by make}
+    container_name: floci-bedrock-demo
+    ports:
+      - "127.0.0.1:${FLOCI_PORT:?set by make}:4566"
+    environment:
+      FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS: ${CLI_ARGS:?set by make}
+    volumes:
+      - cli-logins:/app/cli-logins
+
+# 登入資料（明文）存在這個 named volume，刪容器重建也還在；make docker-down 不會刪它。
+volumes:
+  cli-logins:
+    name: floci-bedrock-demo-logins
