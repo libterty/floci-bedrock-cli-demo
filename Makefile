@@ -146,7 +146,7 @@ aws-env:
 	@echo "export AWS_DEFAULT_REGION=us-east-1"
 
 clean:
-	rm -rf terraform/.terraform terraform/.terraform.lock.hcl terraform/terraform.tfstate* .floci
+	rm -rf terraform/.terraform terraform/terraform.tfstate* .floci
 
 docker-build:
 	@[ -d "$(FLOCI_SRC)/target/quarkus-app" ] || { echo "找不到 $(FLOCI_SRC)/target/quarkus-app；先照 demo-runbook.md 1.2 建 Floci" >&2; exit 1; }

@@ -274,9 +274,19 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
 <a id="terraform-state"></a>
 ## Terraform state
 
-- 用 local backend：`terraform/terraform.tfstate`，加上 `terraform/.terraform/` 與 `terraform/.terraform.lock.hcl`，全部都在 .gitignore 裡。
+- 用 local backend：`terraform/terraform.tfstate` 與 provider 快取 `terraform/.terraform/` 都在 .gitignore 裡。lock 檔 `terraform/.terraform.lock.hcl` 有 commit 進 repo（見 [Provider 版本](#provider-version)）。
 - Floci 預設把資源放在記憶體，停掉就沒了。先跑 `make tf-destroy` 再跑 `make floci-down`，不然 state 會指向已經不存在的資源。
-- `make clean` 會全部重設：state 檔、provider 快取、lock 檔與 `.floci/`。下次 `make tf-apply` 會重新下載 provider。
+- `make clean` 會重設 state 檔、provider 快取與 `.floci/`，但保留 lock 檔。下次 `make tf-apply` 會重新下載 provider，並用 lock 檔比對 checksum。
+
+<a id="provider-version"></a>
+## Provider 版本
+
+`hashicorp/aws` 鎖死在 `6.75.0`，`terraform/.terraform.lock.hcl` 記錄了 `darwin_arm64`、`darwin_amd64`、`linux_amd64`、`linux_arm64` 的 checksum。下載到的 provider 和 lock 檔對不上時，Terraform 會拒絕使用。
+
+原因：HashiCorp 公告自 2026 年 12 月 5 日起其 CI 系統出現未授權活動（[HCSEC-2026-64](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems-updated-december-8-2026/78844)），建議用 lock 檔鎖定 provider 並暫停自動升級。6.75.0 在 2026 年 12 月 3 日發布，早於該活動。
+
+- 事件結案前，不要在這裡跑 `terraform init -upgrade`。
+- 要升級到新版：先確認 HashiCorp 的公告涵蓋該版本，再改 `terraform/versions.tf` 的 `version`，接著跑 `terraform -chdir=terraform providers lock -platform=darwin_arm64 -platform=darwin_amd64 -platform=linux_amd64 -platform=linux_arm64`，兩個檔案一起 commit。
 
 <a id="known-limitations"></a>
 ## 已知限制
