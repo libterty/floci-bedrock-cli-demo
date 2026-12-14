@@ -226,7 +226,7 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make demo KEEP_RUNNING=1` | Runs `floci-up`, `tf-apply`, `tf-check`, `run`, then stops with Floci and the resources still up, and prints the next steps. Use it to demo the AWS CLI commands in [demo-runbook.md](demo-runbook.md) section 4 |
 | `make demo-finish` | Continues from that steady state: `tf-destroy`, then `floci-down`. Fails with a message, changing nothing, when no Floci from this repo is running or the state is empty |
 | `make aws-env` | Prints the `export` lines that point the AWS CLI at Floci: `eval "$(make -s aws-env)"` |
-| `make clean` | Removes Terraform state, provider cache and lock file, and `.floci/` |
+| `make clean` | Removes Terraform state, the provider cache and `.floci/`; keeps the lock file |
 | `make docker-build` | Builds the Floci JVM image `floci-cli-backend:local` from `FLOCI_SRC` and the adapter image `floci-cli:local` from `ADAPTER_SRC`. See [Containers](#containers) |
 | `make docker-up` | Starts the container `floci-bedrock-demo` from `compose.yml`, port on `127.0.0.1:FLOCI_PORT` only, and waits until it is healthy. With another `CLI` it recreates the container |
 | `make docker-login` | Signs in to Claude Code inside the container as uid 1001; `CLI=codex` signs in to Codex. Once per CLI |
@@ -274,9 +274,19 @@ Terraform variables live in `terraform/variables.tf`: `floci_endpoint`, `region`
 <a id="terraform-state"></a>
 ## Terraform state
 
-- The local backend is used: `terraform/terraform.tfstate`, plus `terraform/.terraform/` and `terraform/.terraform.lock.hcl`. All of them are gitignored.
+- The local backend is used: `terraform/terraform.tfstate` and the provider cache `terraform/.terraform/` are gitignored. The lock file `terraform/.terraform.lock.hcl` is committed (see [Provider version](#provider-version)).
 - Floci keeps resources in memory by default, so stopping it drops them. Run `make tf-destroy` before `make floci-down`; otherwise the state points at resources that no longer exist.
-- `make clean` resets everything: state files, provider cache, lock file and `.floci/`. The next `make tf-apply` downloads the provider again.
+- `make clean` resets state files, the provider cache and `.floci/`. It keeps the lock file. The next `make tf-apply` downloads the provider again and checks it against the lock file.
+
+<a id="provider-version"></a>
+## Provider version
+
+`hashicorp/aws` is pinned to exactly `6.75.0`, and `terraform/.terraform.lock.hcl` records its checksums for `darwin_arm64`, `darwin_amd64`, `linux_amd64` and `linux_arm64`. Terraform refuses a downloaded provider whose checksum does not match the lock file.
+
+Why: HashiCorp reported unauthorized activity in its CI systems starting December 5, 2026 ([HCSEC-2026-64](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems-updated-december-8-2026/78844)) and advises pinning providers with a lock file and pausing automatic upgrades. 6.75.0 was published on December 3, 2026, before that activity.
+
+- Do not run `terraform init -upgrade` here until the incident is closed.
+- To move to a newer version: check that HashiCorp's advisory covers it, change `version` in `terraform/versions.tf`, then run `terraform -chdir=terraform providers lock -platform=darwin_arm64 -platform=darwin_amd64 -platform=linux_amd64 -platform=linux_arm64` and commit both files.
 
 <a id="known-limitations"></a>
 ## Known limitations
