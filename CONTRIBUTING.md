@@ -47,7 +47,7 @@ python3 -m py_compile app/invoke.py
 terraform -chdir=terraform fmt -check -recursive
 terraform -chdir=terraform init -backend=false -input=false
 terraform -chdir=terraform validate
-grep -rn $'\xe2\x80\x94' --exclude-dir=.git . || echo "no em dash"
+git grep -n $'\xe2\x80\x94' || echo "no em dash"
 ```
 
 If your change touches the demo flow (Makefile, scripts, Terraform or `app/invoke.py`), also run it end to end:
