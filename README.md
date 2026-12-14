@@ -101,18 +101,18 @@ Locally you verify that the path works. Quality, tool loops and content filterin
 
 ```mermaid
 flowchart LR
-    App["app/invoke.py (boto3)"]
-    TF["terraform/ (hashicorp/aws ~> 6.0)"]
-    subgraph Floci ["Floci on 127.0.0.1:4566"]
-        RT["bedrock-runtime (backend=cli)"]
-        CP["bedrock control plane, iam, sts, logs"]
+    App["app/invoke.py<br/>(boto3)"]
+    TF["terraform/<br/>(hashicorp/aws)"]
+    subgraph Floci ["Floci, 127.0.0.1:4566"]
+        RT["bedrock-runtime<br/>backend=cli"]
+        CP["bedrock control plane<br/>iam, sts, logs"]
     end
-    Adapter["agent-cli-adapters v0.2.2"]
-    Claude["claude (your own sign-in)"]
-    App -->|"InvokeModel, InvokeModelWithResponseStream"| RT
-    RT -->|"stdin Converse JSON, stdout ConverseStream JSONL"| Adapter
+    Adapter["agent-cli-adapters<br/>v0.2.2"]
+    Claude["claude<br/>(your sign-in)"]
+    App -->|"InvokeModel<br/>InvokeModelWithResponseStream"| RT
+    RT -->|"stdin: Converse JSON<br/>stdout: ConverseStream JSONL"| Adapter
     Adapter --> Claude
-    TF -->|"provider endpoints"| CP
+    TF -->|"provider<br/>endpoints"| CP
 ```
 
 `app/invoke.py` stands in for your application's model call, for example an agent's InvokeModel step. The application never runs agent-cli-adapters: Floci starts it for each request. By default Floci listens only on `127.0.0.1`.
@@ -189,6 +189,9 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make tf-destroy` | Deletes what Terraform created |
 | `make floci-down` | Stops only the Floci this repo started |
 | `make demo` | `floci-up`, `tf-apply`, `tf-check`, `run`, `tf-destroy`, `floci-down` in order |
+| `make demo KEEP_RUNNING=1` | Runs `floci-up`, `tf-apply`, `tf-check`, `run`, then stops with Floci and the resources still up, and prints the next steps. Use it to demo the AWS CLI commands in [demo-runbook.md](demo-runbook.md) section 4 |
+| `make demo-finish` | Continues from that steady state: `tf-destroy`, then `floci-down`. Fails with a message, changing nothing, when no Floci from this repo is running or the state is empty |
+| `make aws-env` | Prints the `export` lines that point the AWS CLI at Floci: `eval "$(make -s aws-env)"` |
 | `make clean` | Removes Terraform state, provider cache and lock file, and `.floci/` |
 
 To run the steps separately:
@@ -212,6 +215,7 @@ make floci-down
 | `JAVA_HOME` | unset: `java` on `PATH` | `make doctor`, `make floci-up` | Must be JDK 25 |
 | `FLOCI_PORT` | `4566` | Makefile, scripts | Pass it to every make command; Terraform and `make run` build the endpoint from it |
 | `CLI_ARGS` | `claude,--model,sonnet` | `make floci-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`; do not drop `--model sonnet` (see [Known limitations](#known-limitations)) |
+| `KEEP_RUNNING` | unset | `make demo` | `1` stops after `run` and leaves Floci and the resources up; finish with `make demo-finish` |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5` | `make run` | The plain model ID called after the profile ARN |
 | `PYTHON` | `.venv/bin/python` | `make run` | Interpreter for `app/invoke.py` |
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` sets it from `FLOCI_PORT`; set it yourself only when running the script directly |

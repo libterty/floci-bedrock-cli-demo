@@ -63,7 +63,7 @@ make doctor        # the last line must start with 可以 demo
 make demo
 ```
 
-When it finishes you should see 4 model answers, and Floci stops on its own at the end. For errors, see section 5.
+When it finishes you should see 4 model answers, and Floci stops on its own at the end. For errors, see section 6.
 
 ## 2. Demo day: 2 minutes before you start
 
@@ -96,6 +96,8 @@ Run it step by step; each step maps to a section of the slides.
 
 To run everything at once: `make demo`.
 
+To stop after step 4 and show the AWS CLI commands in section 4: `make demo KEEP_RUNNING=1`, then `make demo-finish` to run steps 5 and 6. Together they equal one `make demo`.
+
 ### Expected output (step 4)
 
 ```text
@@ -121,7 +123,232 @@ terraform -chdir=terraform output              # the profile ARN created by Terr
 tail -f .floci/floci.log                        # in another terminal, watch the requests Floci receives
 ```
 
-## 4. Limitations to state up front
+## 4. AWS CLI demo: Bedrock input and output
+
+This section shows the same Bedrock APIs with the AWS CLI, so the audience sees the raw request and response instead of Python code. It needs aws-cli v2 and `jq`. It calls the model 4 more times (4.3 through 4.5); everything else answers without the model.
+
+### 4.1 Stop at a steady state
+
+```bash
+make demo KEEP_RUNNING=1                # floci-up, tf-apply, tf-check, run, then stop
+eval "$(make -s aws-env)"               # point the AWS CLI at Floci
+PROFILE_ARN="$(terraform -chdir=terraform output -raw inference_profile_arn)"
+```
+
+`make demo KEEP_RUNNING=1` leaves Floci running and the Terraform resources in place, and prints the next steps. `make -s aws-env` prints the `export` lines for `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID=test`, `AWS_SECRET_ACCESS_KEY=test` and `AWS_DEFAULT_REGION=us-east-1`. If you use `FLOCI_PORT=4599`, add it to both make commands. If `AWS_PROFILE` or `AWS_REGION` is set in your shell, `unset` them first. All commands below run from the repo root; the request files are in `examples/`, and response files go to `out/` (gitignored).
+
+When you are done, finish the run with 4.7.
+
+### 4.2 Control plane: models and the inference profile
+
+Anthropic models in Floci's catalog:
+
+```bash
+aws bedrock list-foundation-models --by-provider anthropic \
+  --query 'modelSummaries[].[modelId,modelName]' --output table
+```
+
+```text
+--------------------------------------------------------------------
+|                       ListFoundationModels                       |
++--------------------------------------------+---------------------+
+|  anthropic.claude-sonnet-4-5-20250929-v1:0 |  Claude Sonnet 4.5  |
+|  anthropic.claude-sonnet-4-6               |  Claude Sonnet 4.6  |
++--------------------------------------------+---------------------+
+```
+
+The application inference profile Terraform created:
+
+```bash
+aws bedrock list-inference-profiles --type-equals APPLICATION \
+  --query 'inferenceProfileSummaries[].[inferenceProfileName,status,type]' --output table
+```
+
+```text
+------------------------------------------------
+|             ListInferenceProfiles            |
++--------------------+---------+---------------+
+|  local-bedrock-app |  ACTIVE |  APPLICATION  |
++--------------------+---------+---------------+
+```
+
+Its details, including the models it routes to (copied from the Sonnet 4.6 system profile):
+
+```bash
+aws bedrock get-inference-profile --inference-profile-identifier "$PROFILE_ARN" \
+  --query '{name:inferenceProfileName,type:type,status:status,models:models[].modelArn}'
+```
+
+```json
+{
+    "name": "local-bedrock-app",
+    "type": "APPLICATION",
+    "status": "ACTIVE",
+    "models": [
+        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-6",
+        "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6",
+        "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6"
+    ]
+}
+```
+
+The tags Terraform set:
+
+```bash
+aws bedrock list-tags-for-resource --resource-arn "$PROFILE_ARN"
+```
+
+```json
+{
+    "tags": [
+        {
+            "key": "env",
+            "value": "local"
+        }
+    ]
+}
+```
+
+### 4.3 Converse: messages, system prompt and inference config in, text, stopReason and usage out
+
+The input is `examples/converse-messages.json` (one user message) and `examples/converse-system.json` (the system prompt), plus `--inference-config`:
+
+```bash
+aws bedrock-runtime converse --model-id us.anthropic.claude-sonnet-5-5 \
+  --messages file://examples/converse-messages.json \
+  --system file://examples/converse-system.json \
+  --inference-config maxTokens=200,temperature=0.2 \
+  --query '{text:output.message.content[0].text,stopReason:stopReason,usage:usage}'
+```
+
+```json
+{
+    "text": "A clear daytime sky is blue.",
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 610,
+        "outputTokens": 14,
+        "totalTokens": 624
+    }
+}
+```
+
+`inputTokens` includes the prompt Claude Code adds on its own, so it is much higher than the message itself.
+
+### 4.4 Converse with two turns
+
+`examples/converse-two-turn.json` holds user, assistant, user. The model answers the last turn with the earlier turns as context:
+
+```bash
+aws bedrock-runtime converse --model-id us.anthropic.claude-sonnet-5-5 \
+  --messages file://examples/converse-two-turn.json \
+  --system file://examples/converse-system.json \
+  --query '{text:output.message.content[0].text,stopReason:stopReason}'
+```
+
+```json
+{
+    "text": "The clear daytime sky is blue.",
+    "stopReason": "end_turn"
+}
+```
+
+### 4.5 InvokeModel: an Anthropic Messages body in, the raw model response out
+
+The body is `examples/anthropic-body.json`, the same shape as in `app/invoke.py`. `fileb://` sends the file as is; the CLI writes the response body to `out/invoke-plain.json` and prints only its metadata:
+
+```bash
+mkdir -p out
+aws bedrock-runtime invoke-model --model-id us.anthropic.claude-sonnet-5-5 \
+  --content-type application/json --accept application/json \
+  --body fileb://examples/anthropic-body.json out/invoke-plain.json
+jq '{text: .content[0].text, stop_reason, usage}' out/invoke-plain.json
+```
+
+```text
+{
+    "contentType": "application/json"
+}
+{
+  "text": "Air molecules scatter short-wavelength blue light from the sun far more than longer red wavelengths (Rayleigh scattering), so blue light reaches your eyes from every direction of the sky.",
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 606,
+    "output_tokens": 65,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0
+  }
+}
+```
+
+The same body through the profile ARN Terraform created, which is how production code calls it:
+
+```bash
+aws bedrock-runtime invoke-model --model-id "$PROFILE_ARN" \
+  --content-type application/json --accept application/json \
+  --body fileb://examples/anthropic-body.json out/invoke-profile.json
+jq '{model, text: .content[0].text, stop_reason}' out/invoke-profile.json
+```
+
+```json
+{
+  "model": "arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>",
+  "text": "Air molecules scatter short-wavelength blue light from sunlight much more than longer red wavelengths (Rayleigh scattering), so blue light reaches your eyes from all directions of the sky.",
+  "stop_reason": "end_turn"
+}
+```
+
+Count the input tokens of a Converse request without calling the model. Floci estimates them locally, so the number is smaller than the `inputTokens` in 4.3, which includes Claude Code's own prompt:
+
+```bash
+aws bedrock-runtime count-tokens --model-id anthropic.claude-sonnet-4-6 \
+  --input file://examples/count-tokens-input.json
+```
+
+```json
+{
+    "inputTokens": 21
+}
+```
+
+Streaming: aws-cli v2 has no `converse-stream` or `invoke-model-with-response-stream` command (checked on 2.36.25: `aws bedrock-runtime help` does not list them), because the CLI does not handle event-stream responses. Show streaming with `make run` or `app/invoke.py --mode stream` instead.
+
+### 4.6 Errors worth showing
+
+A request with tools is rejected by the adapter before the model is called:
+
+```bash
+aws bedrock-runtime converse --model-id us.anthropic.claude-sonnet-5-5 \
+  --messages file://examples/converse-messages.json \
+  --tool-config file://examples/tool-config.json
+```
+
+```text
+aws: [ERROR]: An error occurred (ValidationException) when calling the Converse operation: toolConfig is not supported by agent-cli-adapters yet.
+```
+
+An application inference profile that does not exist returns 404 (the ARN is the real one with its id replaced):
+
+```bash
+aws bedrock-runtime invoke-model --model-id "${PROFILE_ARN%/*}/doesnotexist" \
+  --body fileb://examples/anthropic-body.json out/missing.json
+```
+
+```text
+aws: [ERROR]: An error occurred (ResourceNotFoundException) when calling the InvokeModel operation: The inference profile arn:aws:bedrock:us-east-1:<account>:application-inference-profile/doesnotexist was not found.
+```
+
+Use `invoke-model` for this case. With the same ARN, `converse` currently does not return 404 in Floci: it passes the request on and the model answers, which also spends quota.
+
+### 4.7 Finish the run
+
+```bash
+make demo-finish                        # tf-destroy, then floci-down
+```
+
+`make demo-finish` continues from the steady state and runs the rest of the default flow, so `make demo KEEP_RUNNING=1` plus `make demo-finish` is the same as one `make demo`. When no Floci from this repo is running, or the Terraform state is empty, it stops with a message and changes nothing.
+
+## 5. Limitations to state up front
 
 Answer honestly when asked. Do not let the audience think local equals production.
 
@@ -134,7 +361,7 @@ Answer honestly when asked. Do not let the audience think local equals productio
 | Answer quality does not match the production model | Claude Code answers, not the model on Bedrock | Locally you only verify that the flow works; quality evaluation happens in SIT |
 | No Floci release has the `cli` backend yet | The feature is merged into main but not released | The next Floci release |
 
-## 5. When things go wrong
+## 6. When things go wrong
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -157,7 +384,9 @@ make floci-down
 make clean         # removes Terraform state and .floci/
 ```
 
-## 6. After the demo
+## 7. After the demo
+
+If you stopped at the steady state in section 4 and have not run `make demo-finish` yet, run it first.
 
 ```bash
 make floci-down
@@ -170,7 +399,7 @@ Confirm nothing is left running:
 nc -z 127.0.0.1 4566 && echo "還有服務在 4566" || echo "已清乾淨"
 ```
 
-## 7. Security reminders
+## 8. Security reminders
 
 - Floci listens only on `127.0.0.1`. Do not change `QUARKUS_HTTP_HOST` to `0.0.0.0`, or anyone who can reach this port can send requests with your Claude Code sign-in.
 - Always use `test`/`test` as credentials, and never put real AWS keys in this repo.

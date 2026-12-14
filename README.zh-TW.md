@@ -101,18 +101,18 @@ make demo
 
 ```mermaid
 flowchart LR
-    App["app/invoke.py (boto3)"]
-    TF["terraform/ (hashicorp/aws ~> 6.0)"]
-    subgraph Floci ["Floci on 127.0.0.1:4566"]
-        RT["bedrock-runtime (backend=cli)"]
-        CP["bedrock control plane, iam, sts, logs"]
+    App["app/invoke.py<br/>(boto3)"]
+    TF["terraform/<br/>(hashicorp/aws)"]
+    subgraph Floci ["Floci, 127.0.0.1:4566"]
+        RT["bedrock-runtime<br/>backend=cli"]
+        CP["bedrock control plane<br/>iam, sts, logs"]
     end
-    Adapter["agent-cli-adapters v0.2.2"]
-    Claude["claude (your own sign-in)"]
-    App -->|"InvokeModel, InvokeModelWithResponseStream"| RT
-    RT -->|"stdin Converse JSON, stdout ConverseStream JSONL"| Adapter
+    Adapter["agent-cli-adapters<br/>v0.2.2"]
+    Claude["claude<br/>(your sign-in)"]
+    App -->|"InvokeModel<br/>InvokeModelWithResponseStream"| RT
+    RT -->|"stdin: Converse JSON<br/>stdout: ConverseStream JSONL"| Adapter
     Adapter --> Claude
-    TF -->|"provider endpoints"| CP
+    TF -->|"provider<br/>endpoints"| CP
 ```
 
 `app/invoke.py` 代表你的應用程式呼叫模型的那一步，例如 agent 的 InvokeModel。應用程式不會自己執行 agent-cli-adapters，是 Floci 每收到一個請求就啟動一次。Floci 預設只聽 `127.0.0.1`。
@@ -189,6 +189,9 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make tf-destroy` | 刪掉 Terraform 建的資源 |
 | `make floci-down` | 只停掉這個 repo 啟動的 Floci |
 | `make demo` | 依序跑 `floci-up`、`tf-apply`、`tf-check`、`run`、`tf-destroy`、`floci-down` |
+| `make demo KEEP_RUNNING=1` | 跑 `floci-up`、`tf-apply`、`tf-check`、`run` 就停，Floci 和資源都留著，並印出接下來的步驟。用來示範 [demo-runbook.zh-TW.md](demo-runbook.zh-TW.md) 第 4 節的 AWS CLI 指令 |
+| `make demo-finish` | 從那個穩定狀態接著跑 `tf-destroy`、`floci-down`。沒有這個 repo 啟動的 Floci 在跑、或 state 是空的時候，印出原因後失敗，不動任何東西 |
+| `make aws-env` | 印出讓 AWS CLI 指向 Floci 的 `export`：`eval "$(make -s aws-env)"` |
 | `make clean` | 刪掉 Terraform state、provider 快取與 lock 檔，以及 `.floci/` |
 
 想分開跑：
@@ -212,6 +215,7 @@ make floci-down
 | `JAVA_HOME` | 未設定時用 `PATH` 上的 `java` | `make doctor`、`make floci-up` | 必須是 JDK 25 |
 | `FLOCI_PORT` | `4566` | Makefile、scripts | 每個 make 指令都要帶；Terraform 與 `make run` 用它組出 endpoint |
 | `CLI_ARGS` | `claude,--model,sonnet` | `make floci-up` | 以 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS` 傳給 Floci；不要拿掉 `--model sonnet`（見[已知限制](#known-limitations)） |
+| `KEEP_RUNNING` | 未設定 | `make demo` | 設成 `1` 時跑完 `run` 就停，Floci 和資源都留著；用 `make demo-finish` 收尾 |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5` | `make run` | 設定檔 ARN 之後呼叫的一般模型 ID |
 | `PYTHON` | `.venv/bin/python` | `make run` | 執行 `app/invoke.py` 的直譯器 |
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` 會依 `FLOCI_PORT` 設定；只有直接跑腳本時才需要自己設 |

@@ -1,0 +1,5 @@
+[
+  {"role": "user", "content": [{"text": "Pick a primary color and say only its name."}]},
+  {"role": "assistant", "content": [{"text": "Blue"}]},
+  {"role": "user", "content": [{"text": "Name one thing in nature that has that color."}]}
+]
