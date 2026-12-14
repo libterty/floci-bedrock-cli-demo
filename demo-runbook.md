@@ -4,7 +4,7 @@
 
 A live demo of "create Bedrock resources with Terraform, change only the endpoint in the code, and call the model locally without waiting for AWS permissions." Use it together with the "Floci Bedrock cli local development" slides.
 
-The whole demo takes about 5 minutes and calls the model 4 times, using your own Claude Code quota.
+The whole demo takes about 5 minutes and calls the model 4 times, using your own Claude Code quota. To have Codex answer instead, add `CLI=codex` (see section 3).
 
 ## 1. The day before: prepare the environment
 
@@ -19,7 +19,7 @@ make doctor
 
 At this point Floci and the adapter are not built yet, so `FLOCI_JAR`, `ADAPTER_BIN` and the virtual environment will show FAIL. Finish 1.2 through 1.4 first, then run it again before the 1.5 rehearsal.
 
-Claude Code's sign-in state cannot be checked automatically: run `claude` once by hand and confirm you do not need to sign in again.
+Claude Code's sign-in state cannot be checked automatically: run `claude` once by hand and confirm you do not need to sign in again. For a Codex demo, run `make doctor CLI=codex` instead: it checks `codex` and its sign-in (`codex login status`) in place of `claude`.
 
 ### 1.2 Build the Floci JAR (from main)
 
@@ -98,6 +98,8 @@ To run everything at once: `make demo`.
 
 To stop after step 4 and show the AWS CLI commands in section 4: `make demo KEEP_RUNNING=1`, then `make demo-finish` to run steps 5 and 6. Together they equal one `make demo`.
 
+To have Codex answer instead of Claude Code, add `CLI=codex` to `make doctor`, `make floci-up`, `make run`, `make demo` and `make demo KEEP_RUNNING=1`. `make demo-finish` does not need it. Floci then runs `codex,--model,gpt-6-sol`, and the plain model ID in step 4 becomes `openai.gpt-6-sol` with an OpenAI Chat Completions body. The profile ARN keeps the Anthropic Messages body, because the profile is copied from an Anthropic one.
+
 ### Expected output (step 4)
 
 ```text
@@ -112,6 +114,23 @@ To stop after step 4 and show the AWS CLI commands in section 4: `make demo KEEP
   usage={...}
 [InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
   -> A clear daytime sky is blue.
+```
+
+With `CLI=codex` (from a real run):
+
+```text
+[InvokeModel] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
+  -> Blue.
+  usage={'input_tokens': 10368, 'output_tokens': 6, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+[InvokeModelWithResponseStream] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
+  -> Blue.
+  events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
+[InvokeModel] openai.gpt-6-sol
+  -> Blue.
+  usage={'prompt_tokens': 10368, 'completion_tokens': 6, 'total_tokens': 10374}
+[InvokeModelWithResponseStream] openai.gpt-6-sol
+  -> Blue.
+  events=['chat.completion.chunk']
 ```
 
 The model's answers differ on every run; the same format means success.
@@ -137,7 +156,7 @@ PROFILE_ARN="$(terraform -chdir=terraform output -raw inference_profile_arn)"
 
 `make demo KEEP_RUNNING=1` leaves Floci running and the Terraform resources in place, and prints the next steps. `make -s aws-env` prints the `export` lines for `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID=test`, `AWS_SECRET_ACCESS_KEY=test` and `AWS_DEFAULT_REGION=us-east-1`. If you use `FLOCI_PORT=4599`, add it to both make commands. If `AWS_PROFILE` or `AWS_REGION` is set in your shell, `unset` them first. All commands below run from the repo root; the request files are in `examples/`, and response files go to `out/` (gitignored).
 
-When you are done, finish the run with 4.7.
+For a Codex demo, start with `make demo KEEP_RUNNING=1 CLI=codex` and use 4.7 in place of 4.3 through 4.5. When you are done, finish the run with 4.8.
 
 ### 4.2 Control plane: models and the inference profile
 
@@ -340,7 +359,72 @@ aws: [ERROR]: An error occurred (ResourceNotFoundException) when calling the Inv
 
 Use `invoke-model` for this case. With the same ARN, `converse` currently does not return 404 in Floci: it passes the request on and the model answers, which also spends quota.
 
-### 4.7 Finish the run
+### 4.7 With Codex: an OpenAI model ID and the OpenAI body
+
+Use these in place of 4.3 through 4.5 after `make demo KEEP_RUNNING=1 CLI=codex`; the `eval` and `PROFILE_ARN` lines from 4.1 are the same. They call the model 2 times. The control plane in 4.2 is unchanged: Floci's catalog has no OpenAI models (`aws bedrock list-foundation-models --by-provider openai` returns `[]`), yet the runtime accepts `openai.gpt-6-sol`. The tool request in 4.6 returns the same error with Codex.
+
+Converse with an OpenAI model ID. The Converse request has the same shape for every model:
+
+```bash
+aws bedrock-runtime converse --model-id openai.gpt-6-sol \
+  --messages file://examples/converse-messages.json \
+  --system file://examples/converse-system.json \
+  --inference-config maxTokens=200 \
+  --query '{text:output.message.content[0].text,stopReason:stopReason,usage:usage}'
+```
+
+```json
+{
+    "text": "Blue.",
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 10368,
+        "outputTokens": 6,
+        "totalTokens": 10374
+    }
+}
+```
+
+`inputTokens` includes the prompt Codex adds on its own, about 10,000 tokens.
+
+InvokeModel with an OpenAI Chat Completions body, `examples/openai-body.json`. The response is a chat completion, so read the text from `choices`:
+
+```bash
+mkdir -p out
+aws bedrock-runtime invoke-model --model-id openai.gpt-6-sol \
+  --content-type application/json --accept application/json \
+  --body fileb://examples/openai-body.json out/invoke-openai.json
+jq '{model, text: .choices[0].message.content, finish_reason: .choices[0].finish_reason, usage}' out/invoke-openai.json
+```
+
+```text
+{
+    "contentType": "application/json"
+}
+{
+  "model": "openai.gpt-6-sol",
+  "text": "The sky looks blue because air molecules scatter blue sunlight more strongly than other visible colors.",
+  "finish_reason": "stop",
+  "usage": {
+    "prompt_tokens": 10366,
+    "completion_tokens": 33,
+    "total_tokens": 10399
+  }
+}
+```
+
+The profile ARN takes the format of the model it copies from, an Anthropic one, even when Codex answers. `make run CLI=codex` already called it with the Anthropic body and got an Anthropic Messages response written by Codex. The OpenAI body is rejected before the model is called:
+
+```bash
+aws bedrock-runtime invoke-model --model-id "$PROFILE_ARN" \
+  --body fileb://examples/openai-body.json out/invoke-profile-openai.json
+```
+
+```text
+aws: [ERROR]: An error occurred (ValidationException) when calling the InvokeModel operation: anthropic_version must be bedrock-2023-05-31.
+```
+
+### 4.8 Finish the run
 
 ```bash
 make demo-finish                        # tf-destroy, then floci-down
@@ -354,7 +438,7 @@ Answer honestly when asked. Do not let the audience think local equals productio
 
 | Limitation | Reason | When it gets fixed |
 |---|---|---|
-| Whatever `modelId` you pass, Claude Code's sonnet answers | When called with a profile ARN, Floci passes the ARN to the adapter unchanged and the adapter cannot tell which model it is, so Floci always starts with `claude,--model,sonnet` | Floci [#11053](https://github.com/floci-io/floci/issues/11053) plus the matching adapter change |
+| Whatever `modelId` you pass, Claude Code's sonnet answers (with `CLI=codex`, Codex's gpt-6-sol) | When called with a profile ARN, Floci passes the ARN to the adapter unchanged and the adapter cannot tell which model it is, so Floci always starts with `claude,--model,sonnet` (or `codex,--model,gpt-6-sol`) | Floci [#11053](https://github.com/floci-io/floci/issues/11053) plus the matching adapter change |
 | The inference profile is copied from Sonnet 4.6 | Floci's model catalog does not have Sonnet 5.x yet | Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` |
 | No invocation logging | Floci does not support `aws_bedrock_model_invocation_logging_configuration` yet | Floci [#11054](https://github.com/floci-io/floci/issues/11054) |
 | Requests with tools are rejected; guardrails are not applied | adapter v0.2.2 does not support tools; Floci does not evaluate guardrails during inference | The tool loop and content filtering still need to be verified in SIT against real Bedrock |
@@ -368,10 +452,11 @@ Answer honestly when asked. Do not let the audience think local equals productio
 | `port 4566 is already in use` | Another Floci or LocalStack is running | Add `FLOCI_PORT=4599` to every make command, or stop the other one first |
 | `Floci JAR not found` | `FLOCI_JAR` path is wrong, or the JAR is not built yet | Go back to 1.2 |
 | `adapter not executable` | `ADAPTER_BIN` path is wrong | Go back to 1.3 and confirm `~/bin/agent-cli-adapters` exists |
-| `claude CLI not on PATH` | Not installed, or PATH not set | `which claude`; reopen the terminal if needed |
+| `claude CLI not on PATH` or `codex CLI not on PATH` | Not installed, or PATH not set | `which claude` or `which codex`; reopen the terminal if needed |
 | `Floci exited during startup` | Usually JAVA_HOME is not 25 | Check `.floci/floci.log` and confirm `JAVA_HOME` |
 | `make run` hangs for a long time | Claude Code is still answering, or the quota is used up | Wait up to 5 minutes; if the quota is used up, reschedule the demo |
 | `ValidationException: ... is not a Claude model` | Floci was started without `--model sonnet` | Do not override `CLI_ARGS`; run `make floci-down`, then `make floci-up` |
+| `ValidationException: anthropic_version must be bedrock-2023-05-31` | An OpenAI body was sent to the profile ARN or an Anthropic model ID | Send the OpenAI body only to `openai.*` model IDs; the profile ARN takes the Anthropic body |
 | `ThrottlingException` | Claude Code quota hit its limit | Wait for the quota to recover; do not use it up before the demo |
 | `tf-check` shows changes | Floci version differs from the rehearsal | Rebuild the JAR and rehearse again, or skip this step |
 | Terraform hangs on init | The first run has to download the provider | Run it once during rehearsal so it is cached |

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>在本機開發 Bedrock，不用等 AWS 權限。</strong><br />
-  Terraform 與 boto3 都連本機 Floci，回答由你自己登入的 Claude Code 產生。<br />
+  Terraform 與 boto3 都連本機 Floci，回答由你自己登入的 Claude Code 或 Codex 產生。<br />
   整條路徑不經過 AWS。
 </p>
 
@@ -76,6 +76,38 @@ make demo
   -> A clear daytime sky is blue.
 ```
 
+<a id="use-codex-instead"></a>
+### 改用 Codex
+
+加上 `CLI=codex`，就改由你自己登入的 Codex CLI 回答，不用 Claude Code：
+
+```bash
+make doctor CLI=codex
+make demo CLI=codex
+make demo KEEP_RUNNING=1 CLI=codex      # 或停在穩定狀態，之後再 make demo-finish
+```
+
+`CLI=codex` 會用 `CLI_ARGS=codex,--model,gpt-6-sol` 啟動 Floci，並把 `PLAIN_MODEL` 換成 `openai.gpt-6-sol`。明確指定 `CLI_ARGS` 或 `PLAIN_MODEL` 時，以指定的為準。`make doctor CLI=codex` 改檢查 `codex` 和它的登入狀態（`codex login status`），不檢查 `claude`。
+
+Floci 依模型 ID 決定 InvokeModel 的 body 格式，`app/invoke.py` 也照同樣規則：`openai.*` 用 OpenAI Chat Completions body，其他用 Anthropic Messages body。Floci 的模型目錄沒有可以複製的 OpenAI 系統推論設定檔，所以 Terraform 的設定檔還是從 Sonnet 4.6 複製。透過它的 ARN 呼叫時，請求和回應都維持 Anthropic Messages 格式，只是回答由 Codex 產生。要強制指定格式，用 `app/invoke.py --body-format anthropic|openai`。
+
+`make run CLI=codex` 的預期輸出（實測）。這些呼叫用的是你的 Codex 額度，Codex 自己的 prompt 會讓每次呼叫多出約 10,000 個輸入 token：
+
+```text
+[InvokeModel] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
+  -> Blue.
+  usage={'input_tokens': 10368, 'output_tokens': 6, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+[InvokeModelWithResponseStream] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
+  -> Blue.
+  events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
+[InvokeModel] openai.gpt-6-sol
+  -> Blue.
+  usage={'prompt_tokens': 10368, 'completion_tokens': 6, 'total_tokens': 10374}
+[InvokeModelWithResponseStream] openai.gpt-6-sol
+  -> Blue.
+  events=['chat.completion.chunk']
+```
+
 現場示範的完整流程與排錯見 [demo-runbook.zh-TW.md](demo-runbook.zh-TW.md)。
 
 <a id="why"></a>
@@ -108,7 +140,7 @@ flowchart LR
         CP["bedrock control plane<br/>iam, sts, logs"]
     end
     Adapter["agent-cli-adapters<br/>v0.2.2"]
-    Claude["claude<br/>(your sign-in)"]
+    Claude["claude or codex<br/>(your sign-in)"]
     App -->|"InvokeModel<br/>InvokeModelWithResponseStream"| RT
     RT -->|"stdin: Converse JSON<br/>stdout: ConverseStream JSONL"| Adapter
     Adapter --> Claude
@@ -136,7 +168,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `terraform/main.tf` | `aws_bedrock_inference_profile`、`data aws_bedrock_inference_profile` | 可用：apply、第二次 plan 無差異、destroy |
 | `terraform/main.tf` | `aws_iam_role`、`aws_iam_policy`（含 `bedrock:InferenceProfileArn` 條件）、attachment | 可用；Floci 預設不拿它檢查權限 |
 | `terraform/main.tf` | `aws_cloudwatch_log_group` | 可用 |
-| `app/invoke.py` | boto3 `invoke_model`、`invoke_model_with_response_stream`，Anthropic Messages body | 可用 |
+| `app/invoke.py` | boto3 `invoke_model`、`invoke_model_with_response_stream`，依模型 ID 用 Anthropic Messages 或 OpenAI Chat Completions body | 可用 |
 
 <a id="requirements"></a>
 ## 需要的東西
@@ -148,6 +180,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | Terraform | 1.6 以上（實測 1.15.8，provider hashicorp/aws 6.75.0） |
 | Python | 3.9 以上，`make venv` 會裝 boto3 |
 | Claude Code | `claude` 在 `PATH` 上，而且已經登入 |
+| Codex CLI | 只有 `CLI=codex` 時需要：`codex` 在 `PATH` 上，而且已經登入（實測 0.174.0） |
 | `nc` | `make doctor` 與 `make floci-up` 用它檢查埠 |
 
 Floci 最新正式版 2.6.0 不含 `cli` backend，要從 main 建 JAR。
@@ -214,9 +247,10 @@ make floci-down
 | `ADAPTER_BIN` | 無，必填 | `make doctor`、`make floci-up` | agent-cli-adapters 執行檔的路徑 |
 | `JAVA_HOME` | 未設定時用 `PATH` 上的 `java` | `make doctor`、`make floci-up` | 必須是 JDK 25 |
 | `FLOCI_PORT` | `4566` | Makefile、scripts | 每個 make 指令都要帶；Terraform 與 `make run` 用它組出 endpoint |
-| `CLI_ARGS` | `claude,--model,sonnet` | `make floci-up` | 以 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS` 傳給 Floci；不要拿掉 `--model sonnet`（見[已知限制](#known-limitations)） |
+| `CLI` | `claude` | Makefile、`make doctor` | 設成 `codex` 時整個 demo 改用 Codex：`make doctor` 檢查的 CLI、`CLI_ARGS` 與 `PLAIN_MODEL` 都會跟著換。見[改用 Codex](#use-codex-instead) |
+| `CLI_ARGS` | `claude,--model,sonnet`；`CLI=codex` 時是 `codex,--model,gpt-6-sol` | `make floci-up` | 以 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS` 傳給 Floci；不要拿掉 `--model`（見[已知限制](#known-limitations)） |
 | `KEEP_RUNNING` | 未設定 | `make demo` | 設成 `1` 時跑完 `run` 就停，Floci 和資源都留著；用 `make demo-finish` 收尾 |
-| `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5` | `make run` | 設定檔 ARN 之後呼叫的一般模型 ID |
+| `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`；`CLI=codex` 時是 `openai.gpt-6-sol` | `make run` | 設定檔 ARN 之後呼叫的一般模型 ID |
 | `PYTHON` | `.venv/bin/python` | `make run` | 執行 `app/invoke.py` 的直譯器 |
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` 會依 `FLOCI_PORT` 設定；只有直接跑腳本時才需要自己設 |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform 用自己的 `region` 變數，預設也是 `us-east-1` |
@@ -237,7 +271,7 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
 
 這些要等 Floci 修正。
 
-1. **用推論設定檔 ARN 時，Floci 必須帶 `claude,--model,sonnet` 啟動。** Floci 把設定檔 ARN 原樣交給 adapter，adapter v0.2.2 認不出它是 Claude 模型，會回 `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`。`scripts/start-floci.sh` 預設就帶 `--model sonnet`，所以所有請求都用 Claude Code 的 sonnet，不管 modelId 是什麼。追蹤於 Floci [#11053](https://github.com/floci-io/floci/issues/11053)，adapter 也要配合修改。
+1. **用推論設定檔 ARN 時，Floci 必須帶 `claude,--model,sonnet` 啟動。** Floci 把設定檔 ARN 原樣交給 adapter，adapter v0.2.2 認不出它是 Claude 模型，會回 `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`。`scripts/start-floci.sh` 預設就帶 `--model sonnet`，所以所有請求都用 Claude Code 的 sonnet，不管 modelId 是什麼。`CLI=codex` 時預設帶 `codex,--model,gpt-6-sol`，原因相同。追蹤於 Floci [#11053](https://github.com/floci-io/floci/issues/11053)，adapter 也要配合修改。
 2. **推論設定檔先從 Sonnet 4.6 複製。** Floci 的模型目錄還沒有 `us.anthropic.claude-sonnet-5-5`，`data aws_bedrock_inference_profile` 讀它會回 `couldn't find resource`。目錄補上之後，把 `terraform/variables.tf` 的 `source_inference_profile_id` 改成 `us.anthropic.claude-sonnet-5-5` 即可。直接用一般模型 ID 呼叫 `us.anthropic.claude-sonnet-5-5` 今天就能用。
 3. **不能開 invocation logging。** `aws_bedrock_model_invocation_logging_configuration` 在 Floci 回 `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`，所以這個 repo 只建 log group。追蹤於 Floci [#11054](https://github.com/floci-io/floci/issues/11054)。現在加下面這段 apply 會失敗；Floci 支援之後就可以加，`aws_iam_role.logging` 要另外建一個讓 `bedrock.amazonaws.com` assume 的角色：
 
@@ -253,7 +287,7 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
    }
    ```
 
-4. **帶 tools 或 guardrailConfig 的請求會被 adapter 拒絕。** 這部分本機只驗「通不通」，內容過濾與工具迴圈還是在 SIT 用真的 Bedrock 驗。
+4. **帶 tools 或 guardrailConfig 的請求會被 adapter 拒絕**，Claude Code 和 Codex 都一樣。 這部分本機只驗「通不通」，內容過濾與工具迴圈還是在 SIT 用真的 Bedrock 驗。
 5. **回答品質跟正式環境的模型不同。** 回答的是 Claude Code，不是 Bedrock 上的模型，品質評估在 SIT 做。
 
 <a id="containers"></a>

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Develop against Bedrock locally, without waiting for AWS permissions.</strong><br />
-  Terraform and boto3 talk to a local Floci, and your own signed-in Claude Code writes the answers.<br />
+  Terraform and boto3 talk to a local Floci, and your own signed-in Claude Code or Codex writes the answers.<br />
   Nothing on the path touches AWS.
 </p>
 
@@ -76,6 +76,38 @@ Expected output from `make run` (from a real run):
   -> A clear daytime sky is blue.
 ```
 
+<a id="use-codex-instead"></a>
+### Use Codex instead
+
+Add `CLI=codex` and your signed-in Codex CLI answers instead of Claude Code:
+
+```bash
+make doctor CLI=codex
+make demo CLI=codex
+make demo KEEP_RUNNING=1 CLI=codex      # or stop at the steady state, then make demo-finish
+```
+
+`CLI=codex` starts Floci with `CLI_ARGS=codex,--model,gpt-6-sol` and sets `PLAIN_MODEL` to `openai.gpt-6-sol`. An explicit `CLI_ARGS` or `PLAIN_MODEL` still wins. `make doctor CLI=codex` checks `codex` and its sign-in (`codex login status`) instead of `claude`.
+
+Floci picks the InvokeModel body format from the model ID, and `app/invoke.py` does the same: an OpenAI Chat Completions body for `openai.*` IDs, an Anthropic Messages body otherwise. Floci's model catalog has no OpenAI system inference profile to copy from, so the Terraform profile stays copied from Sonnet 4.6. Calls through its ARN keep the Anthropic Messages format, and Codex writes the answer. `app/invoke.py --body-format anthropic|openai` overrides the choice.
+
+Expected output from `make run CLI=codex` (from a real run). The calls use your Codex quota, and Codex's own prompt adds about 10,000 input tokens to each call:
+
+```text
+[InvokeModel] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
+  -> Blue.
+  usage={'input_tokens': 10368, 'output_tokens': 6, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+[InvokeModelWithResponseStream] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
+  -> Blue.
+  events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
+[InvokeModel] openai.gpt-6-sol
+  -> Blue.
+  usage={'prompt_tokens': 10368, 'completion_tokens': 6, 'total_tokens': 10374}
+[InvokeModelWithResponseStream] openai.gpt-6-sol
+  -> Blue.
+  events=['chat.completion.chunk']
+```
+
 For the full live demo flow and troubleshooting, see [demo-runbook.md](demo-runbook.md).
 
 <a id="why"></a>
@@ -108,7 +140,7 @@ flowchart LR
         CP["bedrock control plane<br/>iam, sts, logs"]
     end
     Adapter["agent-cli-adapters<br/>v0.2.2"]
-    Claude["claude<br/>(your sign-in)"]
+    Claude["claude or codex<br/>(your sign-in)"]
     App -->|"InvokeModel<br/>InvokeModelWithResponseStream"| RT
     RT -->|"stdin: Converse JSON<br/>stdout: ConverseStream JSONL"| Adapter
     Adapter --> Claude
@@ -136,7 +168,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `terraform/main.tf` | `aws_bedrock_inference_profile`, `data aws_bedrock_inference_profile` | Works: apply, second plan with no changes, destroy |
 | `terraform/main.tf` | `aws_iam_role`, `aws_iam_policy` (with a `bedrock:InferenceProfileArn` condition), attachment | Works; by default Floci does not use it to check permissions |
 | `terraform/main.tf` | `aws_cloudwatch_log_group` | Works |
-| `app/invoke.py` | boto3 `invoke_model`, `invoke_model_with_response_stream`, Anthropic Messages body | Works |
+| `app/invoke.py` | boto3 `invoke_model`, `invoke_model_with_response_stream`, Anthropic Messages or OpenAI Chat Completions body by model ID | Works |
 
 <a id="requirements"></a>
 ## Requirements
@@ -148,6 +180,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | Terraform | 1.6 or later (tested with 1.15.8, provider hashicorp/aws 6.75.0) |
 | Python | 3.9 or later; `make venv` installs boto3 |
 | Claude Code | `claude` on `PATH` and signed in |
+| Codex CLI | Only with `CLI=codex`: `codex` on `PATH` and signed in (tested with 0.174.0) |
 | `nc` | Used by `make doctor` and `make floci-up` to check the port |
 
 The latest Floci release, 2.6.0, does not include the `cli` backend, so build the JAR from main.
@@ -214,9 +247,10 @@ make floci-down
 | `ADAPTER_BIN` | none, required | `make doctor`, `make floci-up` | Path to the agent-cli-adapters binary |
 | `JAVA_HOME` | unset: `java` on `PATH` | `make doctor`, `make floci-up` | Must be JDK 25 |
 | `FLOCI_PORT` | `4566` | Makefile, scripts | Pass it to every make command; Terraform and `make run` build the endpoint from it |
-| `CLI_ARGS` | `claude,--model,sonnet` | `make floci-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`; do not drop `--model sonnet` (see [Known limitations](#known-limitations)) |
+| `CLI` | `claude` | Makefile, `make doctor` | `codex` switches the whole demo to Codex: the CLI `make doctor` checks, `CLI_ARGS` and `PLAIN_MODEL`. See [Use Codex instead](#use-codex-instead) |
+| `CLI_ARGS` | `claude,--model,sonnet`; `codex,--model,gpt-6-sol` with `CLI=codex` | `make floci-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`; do not drop `--model` (see [Known limitations](#known-limitations)) |
 | `KEEP_RUNNING` | unset | `make demo` | `1` stops after `run` and leaves Floci and the resources up; finish with `make demo-finish` |
-| `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5` | `make run` | The plain model ID called after the profile ARN |
+| `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`; `openai.gpt-6-sol` with `CLI=codex` | `make run` | The plain model ID called after the profile ARN |
 | `PYTHON` | `.venv/bin/python` | `make run` | Interpreter for `app/invoke.py` |
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` sets it from `FLOCI_PORT`; set it yourself only when running the script directly |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform uses its own `region` variable, also `us-east-1` |
@@ -237,7 +271,7 @@ Terraform variables live in `terraform/variables.tf`: `floci_endpoint`, `region`
 
 These wait on Floci fixes.
 
-1. **With an inference profile ARN, Floci must start with `claude,--model,sonnet`.** Floci passes the profile ARN to the adapter unchanged, and adapter v0.2.2 does not recognize it as a Claude model, so it returns `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`. `scripts/start-floci.sh` passes `--model sonnet` by default, so every request is answered by Claude Code's sonnet, whatever the modelId. Tracked in Floci [#11053](https://github.com/floci-io/floci/issues/11053), plus a matching adapter change.
+1. **With an inference profile ARN, Floci must start with `claude,--model,sonnet`.** Floci passes the profile ARN to the adapter unchanged, and adapter v0.2.2 does not recognize it as a Claude model, so it returns `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`. `scripts/start-floci.sh` passes `--model sonnet` by default, so every request is answered by Claude Code's sonnet, whatever the modelId. With `CLI=codex` the default is `codex,--model,gpt-6-sol` for the same reason. Tracked in Floci [#11053](https://github.com/floci-io/floci/issues/11053), plus a matching adapter change.
 2. **The inference profile is copied from Sonnet 4.6 for now.** Floci's model catalog does not have `us.anthropic.claude-sonnet-5-5` yet, so `data aws_bedrock_inference_profile` returns `couldn't find resource` when reading it. Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` to `us.anthropic.claude-sonnet-5-5`. Calling `us.anthropic.claude-sonnet-5-5` directly as a plain model ID already works today.
 3. **Invocation logging cannot be enabled.** On Floci, `aws_bedrock_model_invocation_logging_configuration` returns `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`, so this repo only creates the log group. Tracked in Floci [#11054](https://github.com/floci-io/floci/issues/11054). Adding the resource below makes apply fail today; once Floci supports it, you can add it, with `aws_iam_role.logging` as a separate role that `bedrock.amazonaws.com` can assume:
 
@@ -253,7 +287,7 @@ These wait on Floci fixes.
    }
    ```
 
-4. **The adapter rejects requests that include tools or guardrailConfig.** Locally you only verify that the path works; content filtering and the tool loop still need to be verified in SIT against real Bedrock.
+4. **The adapter rejects requests that include tools or guardrailConfig**, with Claude Code and Codex alike. Locally you only verify that the path works; content filtering and the tool loop still need to be verified in SIT against real Bedrock.
 5. **Answer quality does not match the production model.** Claude Code answers, not the model on Bedrock, so evaluate quality in SIT.
 
 <a id="containers"></a>
