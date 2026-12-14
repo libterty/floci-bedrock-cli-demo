@@ -101,18 +101,18 @@ Locally you verify that the path works. Quality, tool loops and content filterin
 
 ```mermaid
 flowchart LR
-    App["app/invoke.py (boto3)"]
-    TF["terraform/ (hashicorp/aws ~> 6.0)"]
-    subgraph Floci ["Floci on 127.0.0.1:4566"]
-        RT["bedrock-runtime (backend=cli)"]
-        CP["bedrock control plane, iam, sts, logs"]
+    App["app/invoke.py<br/>(boto3)"]
+    TF["terraform/<br/>(hashicorp/aws)"]
+    subgraph Floci ["Floci, 127.0.0.1:4566"]
+        RT["bedrock-runtime<br/>backend=cli"]
+        CP["bedrock control plane<br/>iam, sts, logs"]
     end
-    Adapter["agent-cli-adapters v0.2.2"]
-    Claude["claude (your own sign-in)"]
-    App -->|"InvokeModel, InvokeModelWithResponseStream"| RT
-    RT -->|"stdin Converse JSON, stdout ConverseStream JSONL"| Adapter
+    Adapter["agent-cli-adapters<br/>v0.2.2"]
+    Claude["claude<br/>(your sign-in)"]
+    App -->|"InvokeModel<br/>InvokeModelWithResponseStream"| RT
+    RT -->|"stdin: Converse JSON<br/>stdout: ConverseStream JSONL"| Adapter
     Adapter --> Claude
-    TF -->|"provider endpoints"| CP
+    TF -->|"provider<br/>endpoints"| CP
 ```
 
 `app/invoke.py` stands in for your application's model call, for example an agent's InvokeModel step. The application never runs agent-cli-adapters: Floci starts it for each request. By default Floci listens only on `127.0.0.1`.
