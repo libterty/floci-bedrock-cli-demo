@@ -21,20 +21,20 @@ make doctor
 
 Claude Code 的登入狀態沒辦法自動檢查：先手動跑一次 `claude`，確認不用重新登入。要用 Codex demo 的話改跑 `make doctor CLI=codex`：它改檢查 `codex` 和它的登入狀態（`codex login status`），不檢查 `claude`。
 
-### 1.2 建 Floci JAR（從 main）
+### 1.2 建 Floci JAR（2.7.0）
 
-正式版 2.6.0 還沒有 `cli` backend，要從 main 建。建在固定位置，不要用暫存目錄，重開機才不會不見。
+Floci 2.7.0 是第一個有 `cli` backend 的正式版。它的 release 只附 native 執行檔，所以從 `2.7.0` tag 建 JVM 的 JAR。建在固定位置，不要用暫存目錄，重開機才不會不見。
 
 ```bash
 mkdir -p ~/workspace/tools && cd ~/workspace/tools
-git clone https://github.com/floci-io/floci.git floci-main && cd floci-main
+git clone --branch 2.7.0 https://github.com/floci-io/floci.git floci-main && cd floci-main
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
 ls target/quarkus-app/quarkus-run.jar
 ```
 
-之後要更新：`git pull` 再重跑 `./mvnw` 那一行。
+已經有從 main 建的 `floci-main`：跑 `git fetch --tags && git checkout 2.7.0`，再重跑 `./mvnw` 那一行。之後要換更新的正式版，一樣 checkout 它的 tag。
 
 ### 1.3 建 agent-cli-adapters
 
@@ -483,12 +483,11 @@ make demo-finish                        # tf-destroy，再 floci-down
 
 | 限制 | 原因 | 何時解決 |
 |---|---|---|
-| 不管 `modelId` 填什麼，都是 Claude Code 的 sonnet 在回答（`CLI=codex` 時是 Codex 的 gpt-6-sol） | 用 profile ARN 呼叫時，Floci 把 ARN 原樣交給 adapter，adapter 認不出是哪個模型，所以啟動時固定帶 `claude,--model,sonnet`（或 `codex,--model,gpt-6-sol`） | Floci [#11053](https://github.com/floci-io/floci/issues/11053) 加上 adapter 的對應修改 |
+| 不管 `modelId` 填什麼，都是 Claude Code 的 sonnet 在回答（`CLI=codex` 時是 Codex 的 gpt-6-sol） | 用 profile ARN 呼叫時，adapter v0.2.2 認不出是哪個模型，所以啟動時固定帶 `claude,--model,sonnet`（或 `codex,--model,gpt-6-sol`） | Floci 2.7.0 已經會送出設定檔的模型（[#11053](https://github.com/floci-io/floci/issues/11053)）；等 agent-cli-adapters [#34](https://github.com/maxkuo-gc/agent-cli-adapters/pull/34) 發布 |
 | inference profile 是從 Sonnet 4.6 複製 | Floci 的模型目錄還沒有 Sonnet 5.x | 目錄補上後，改 `terraform/variables.tf` 的 `source_inference_profile_id` |
-| 沒有 invocation logging | Floci 還不支援 `aws_bedrock_model_invocation_logging_configuration` | Floci [#11054](https://github.com/floci-io/floci/issues/11054) |
+| 沒有 invocation logging | 這個 repo 沒有設定 `aws_bedrock_model_invocation_logging_configuration`；Floci 2.7.0 會儲存設定，但不會送出 log | 加上這個 resource 並在 2.7.0 測過（[#11054](https://github.com/floci-io/floci/issues/11054)） |
 | 帶 tools 的請求會被拒絕；guardrail 不會套用 | adapter v0.2.2 不支援 tools；Floci 推論時不評估 guardrail | 工具迴圈和內容過濾仍要在 SIT 用真的 Bedrock 驗 |
 | 回答品質不等於正式模型 | 回答的是 Claude Code，不是 Bedrock 上的那個模型 | 本機只驗「流程通不通」，品質評估在 SIT 做 |
-| Floci 正式版還沒有 `cli` backend | 功能已合併到 main，還沒發版 | Floci 下一次發版 |
 
 ## 6. 出問題時
 
@@ -541,7 +540,7 @@ Floci、adapter、Claude Code 與 Codex CLI 都跑在同一個容器裡（`compo
 
 ### 9.1 Demo 前一天：建映像檔並登入
 
-一樣需要 1.2 建好的 Floci（`target/quarkus-app`），以及切在 v0.2.2 的 agent-cli-adapters checkout（1.3）；不需要 `ADAPTER_BIN`，主機上也不需要 `claude`、`codex`。Docker Hub 上的 `floci/floci` 都是 native 版，所以 `make docker-build` 會把你從 Floci main 建好的結果包成 JVM 映像檔。adapter 的容器指南還是從 PR 分支建 Floci，這一步已經過時，Floci main 就有 `cli` backend。
+一樣需要 1.2 建好的 Floci（`target/quarkus-app`），以及切在 v0.2.2 的 agent-cli-adapters checkout（1.3）；不需要 `ADAPTER_BIN`，主機上也不需要 `claude`、`codex`。Docker Hub 上的 `floci/floci` 都是 native 版，所以 `make docker-build` 會把你建好的 Floci 2.7.0 包成 JVM 映像檔。adapter 的容器指南還是從 PR 分支建 Floci，這一步已經過時，Floci 2.7.0 就有 `cli` backend。
 
 ```bash
 cd ~/workspace/me/floci-bedrock-cli-demo
@@ -576,7 +575,7 @@ make demo-finish DOCKER=1                      # 第 4 節示範完
 | `AccessDeniedException: ... is not signed in on this machine` | 還沒在容器裡登入，或用 root 登入 | `make docker-status`（Codex 加 `CLI=codex`）；沒登入就 `make docker-login`。用 root 登入過的話：`docker exec -u 0 floci-bedrock-demo chown -R 1001:0 /app/cli-logins` |
 | `make docker-build` 失敗，訊息是 `找不到 .../target/quarkus-app` | `FLOCI_SRC` 裡的 Floci 還沒建 | 照 1.2 建好，或把 `FLOCI_SRC` 指到你的 Floci checkout |
 | `make docker-up` 失敗，訊息是 `port is already allocated` | 另一個 Floci 或 LocalStack 占用這個 port | 每個 make 指令都加 `FLOCI_PORT=4599` |
-| 容器一啟動就停，log 說指令沒有安裝 | 映像檔不是建在有 `cli` backend 的 Floci 映像檔上 | 從 Floci main 重跑 `make docker-build` |
+| 容器一啟動就停，log 說指令沒有安裝 | 映像檔不是建在有 `cli` backend 的 Floci 映像檔上 | 用建好的 Floci 2.7.0 重跑 `make docker-build` |
 | `make demo-finish DOCKER=1` 說沒有東西在跑 | 容器已經不在了，資源也跟著不見 | 跑 `make clean` 重設 Terraform state |
 
 Demo 結束後要完全登出：先 `make docker-down`，再 `docker volume rm floci-bedrock-demo-logins`。

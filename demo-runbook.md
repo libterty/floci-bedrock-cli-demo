@@ -21,20 +21,20 @@ At this point Floci and the adapter are not built yet, so `FLOCI_JAR`, `ADAPTER_
 
 Claude Code's sign-in state cannot be checked automatically: run `claude` once by hand and confirm you do not need to sign in again. For a Codex demo, run `make doctor CLI=codex` instead: it checks `codex` and its sign-in (`codex login status`) in place of `claude`.
 
-### 1.2 Build the Floci JAR (from main)
+### 1.2 Build the Floci JAR (2.7.0)
 
-Release 2.6.0 does not have the `cli` backend yet, so build from main. Build it in a fixed location, not a temp directory, so it survives a reboot.
+Floci 2.7.0 is the first release with the `cli` backend. Its release ships native executables only, so build the JVM JAR from the `2.7.0` tag. Build it in a fixed location, not a temp directory, so it survives a reboot.
 
 ```bash
 mkdir -p ~/workspace/tools && cd ~/workspace/tools
-git clone https://github.com/floci-io/floci.git floci-main && cd floci-main
+git clone --branch 2.7.0 https://github.com/floci-io/floci.git floci-main && cd floci-main
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
 ls target/quarkus-app/quarkus-run.jar
 ```
 
-To update later: `git pull`, then rerun the `./mvnw` line.
+An existing `floci-main` checkout built from main: run `git fetch --tags && git checkout 2.7.0`, then rerun the `./mvnw` line. To move to a later release, check out its tag the same way.
 
 ### 1.3 Build agent-cli-adapters
 
@@ -483,12 +483,11 @@ Answer honestly when asked. Do not let the audience think local equals productio
 
 | Limitation | Reason | When it gets fixed |
 |---|---|---|
-| Whatever `modelId` you pass, Claude Code's sonnet answers (with `CLI=codex`, Codex's gpt-6-sol) | When called with a profile ARN, Floci passes the ARN to the adapter unchanged and the adapter cannot tell which model it is, so Floci always starts with `claude,--model,sonnet` (or `codex,--model,gpt-6-sol`) | Floci [#11053](https://github.com/floci-io/floci/issues/11053) plus the matching adapter change |
+| Whatever `modelId` you pass, Claude Code's sonnet answers (with `CLI=codex`, Codex's gpt-6-sol) | When called with a profile ARN, adapter v0.2.2 cannot tell which model it is, so Floci always starts with `claude,--model,sonnet` (or `codex,--model,gpt-6-sol`) | Floci 2.7.0 already sends the profile's models ([#11053](https://github.com/floci-io/floci/issues/11053)); waits for an adapter release with agent-cli-adapters [#34](https://github.com/maxkuo-gc/agent-cli-adapters/pull/34) |
 | The inference profile is copied from Sonnet 4.6 | Floci's model catalog does not have Sonnet 5.x yet | Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` |
-| No invocation logging | Floci does not support `aws_bedrock_model_invocation_logging_configuration` yet | Floci [#11054](https://github.com/floci-io/floci/issues/11054) |
+| No invocation logging | This repo does not set up `aws_bedrock_model_invocation_logging_configuration`; Floci 2.7.0 stores the configuration but delivers no logs | Add the resource and test it on 2.7.0 ([#11054](https://github.com/floci-io/floci/issues/11054)) |
 | Requests with tools are rejected; guardrails are not applied | adapter v0.2.2 does not support tools; Floci does not evaluate guardrails during inference | The tool loop and content filtering still need to be verified in SIT against real Bedrock |
 | Answer quality does not match the production model | Claude Code answers, not the model on Bedrock | Locally you only verify that the flow works; quality evaluation happens in SIT |
-| No Floci release has the `cli` backend yet | The feature is merged into main but not released | The next Floci release |
 
 ## 6. When things go wrong
 
@@ -541,7 +540,7 @@ Floci, the adapter, Claude Code and the Codex CLI run in one container (`compose
 
 ### 9.1 The day before: build the image and sign in
 
-You still need the Floci build from 1.2 (`target/quarkus-app`) and an agent-cli-adapters checkout at v0.2.2 (1.3); you do not need `ADAPTER_BIN` or `claude` and `codex` on the host. The published `floci/floci` images are native builds, so `make docker-build` packages your Floci main build as a JVM image. The adapter's container guide still builds Floci from a pull request branch; that step is outdated, Floci main has the `cli` backend.
+You still need the Floci build from 1.2 (`target/quarkus-app`) and an agent-cli-adapters checkout at v0.2.2 (1.3); you do not need `ADAPTER_BIN` or `claude` and `codex` on the host. The published `floci/floci` images are native builds, so `make docker-build` packages your Floci 2.7.0 build as a JVM image. The adapter's container guide still builds Floci from a pull request branch; that step is outdated, Floci 2.7.0 has the `cli` backend.
 
 ```bash
 cd ~/workspace/me/floci-bedrock-cli-demo
@@ -576,7 +575,7 @@ For Codex, add `CLI=codex` to `make doctor` and `make demo`, as in section 3. In
 | `AccessDeniedException: ... is not signed in on this machine` | Not signed in inside the container, or signed in as root | `make docker-status` (add `CLI=codex` for Codex); if not signed in, `make docker-login`. If you signed in as root: `docker exec -u 0 floci-bedrock-demo chown -R 1001:0 /app/cli-logins` |
 | `make docker-build` fails with `找不到 .../target/quarkus-app` | Floci is not built in `FLOCI_SRC` | Build it as in 1.2, or point `FLOCI_SRC` at your Floci checkout |
 | `make docker-up` fails with `port is already allocated` | Another Floci or LocalStack uses the port | Add `FLOCI_PORT=4599` to every make command |
-| The container exits right after start, its log says the command is not installed | The image was not built on a Floci image with the `cli` backend | Run `make docker-build` again from Floci main |
+| The container exits right after start, its log says the command is not installed | The image was not built on a Floci image with the `cli` backend | Run `make docker-build` again from your Floci 2.7.0 build |
 | `make demo-finish DOCKER=1` says nothing is running | The container is already gone, and the resources went with it | Run `make clean` to reset the Terraform state |
 
 To sign out completely after the demo: `make docker-down`, then `docker volume rm floci-bedrock-demo-logins`.

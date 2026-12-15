@@ -44,7 +44,7 @@
 <a id="quick-start"></a>
 ## 快速開始
 
-要先有從 main 建的 Floci JAR 和 agent-cli-adapters 執行檔，見[建置前置工具](#build-the-prerequisites)。
+要先有從 2.7.0 正式版建的 Floci JAR 和 agent-cli-adapters 執行檔，見[建置前置工具](#build-the-prerequisites)。
 
 ```bash
 export FLOCI_JAR=/path/to/floci/target/quarkus-app/quarkus-run.jar
@@ -185,15 +185,15 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `nc` | `make doctor` 與 `make floci-up` 用它檢查埠 |
 | Docker | 只有 `DOCKER=1` 時需要：Docker 與 Compose v2（實測 OrbStack）；見[容器](#containers) |
 
-Floci 最新正式版 2.6.0 不含 `cli` backend，要從 main 建 JAR。
+Floci 2.7.0 是第一個有 `cli` backend 的正式版。它的 release 只附 native 執行檔，`floci/floci` 映像檔也是 native 版，而這個 demo 是用 JVM 版測過的，所以從 `2.7.0` tag 建 JVM 的 JAR。
 
 <a id="build-the-prerequisites"></a>
 ## 建置前置工具
 
-Floci JAR（從 main 建）：
+Floci JAR（從 `2.7.0` tag 建）：
 
 ```bash
-git clone https://github.com/floci-io/floci.git && cd floci
+git clone --branch 2.7.0 https://github.com/floci-io/floci.git && cd floci
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
@@ -263,7 +263,7 @@ make floci-down
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` 會依 `FLOCI_PORT` 設定；只有直接跑腳本時才需要自己設 |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform 用自己的 `region` 變數，預設也是 `us-east-1` |
 | `DOCKER` | 未設定 | `make demo`、`make demo-finish`、`make doctor` | 設成 `1` 時 Floci 改跑在容器裡，不用 JAR；`docker-*` 指令一律用容器。見[容器](#containers) |
-| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | 已經建好 `target/quarkus-app` 的 Floci main checkout |
+| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | 切在 `2.7.0`、已經建好 `target/quarkus-app` 的 Floci checkout |
 | `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters 的 checkout，切在 v0.2.2 |
 | `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Floci JVM 映像檔的 tag |
 | `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`、`make docker-up`、`make doctor` | 容器用的映像檔 tag |
@@ -294,9 +294,9 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
 
 這些要等 Floci 修正。
 
-1. **用推論設定檔 ARN 時，Floci 必須帶 `claude,--model,sonnet` 啟動。** Floci 把設定檔 ARN 原樣交給 adapter，adapter v0.2.2 認不出它是 Claude 模型，會回 `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`。`scripts/start-floci.sh` 預設就帶 `--model sonnet`，所以所有請求都用 Claude Code 的 sonnet，不管 modelId 是什麼。`CLI=codex` 時預設帶 `codex,--model,gpt-6-sol`，原因相同。追蹤於 Floci [#11053](https://github.com/floci-io/floci/issues/11053)，adapter 也要配合修改。
+1. **用推論設定檔 ARN 時，Floci 必須帶 `claude,--model,sonnet` 啟動。** Floci 把設定檔 ARN 當成 `modelId` 交給 adapter，adapter v0.2.2 認不出它是 Claude 模型，會回 `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`。`scripts/start-floci.sh` 預設就帶 `--model sonnet`，所以所有請求都用 Claude Code 的 sonnet，不管 modelId 是什麼。`CLI=codex` 時預設帶 `codex,--model,gpt-6-sol`，原因相同。Floci 2.7.0 另外會用 `profileModelIds` 送出設定檔裡的模型 ID（[#11053](https://github.com/floci-io/floci/issues/11053)）；adapter 讀取它的修改在 agent-cli-adapters [#34](https://github.com/maxkuo-gc/agent-cli-adapters/pull/34)，還沒發布。
 2. **推論設定檔先從 Sonnet 4.6 複製。** Floci 的模型目錄還沒有 `us.anthropic.claude-sonnet-5-5`，`data aws_bedrock_inference_profile` 讀它會回 `couldn't find resource`。目錄補上之後，把 `terraform/variables.tf` 的 `source_inference_profile_id` 改成 `us.anthropic.claude-sonnet-5-5` 即可。直接用一般模型 ID 呼叫 `us.anthropic.claude-sonnet-5-5` 今天就能用。
-3. **不能開 invocation logging。** `aws_bedrock_model_invocation_logging_configuration` 在 Floci 回 `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`，所以這個 repo 只建 log group。追蹤於 Floci [#11054](https://github.com/floci-io/floci/issues/11054)。現在加下面這段 apply 會失敗；Floci 支援之後就可以加，`aws_iam_role.logging` 要另外建一個讓 `bedrock.amazonaws.com` assume 的角色：
+3. **沒有設定 invocation logging。** Floci 2.6.0 以前，`aws_bedrock_model_invocation_logging_configuration` 會回 `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`，所以這個 repo 只建 log group。Floci 2.7.0 會儲存這個設定，但不會送出 log（[#11054](https://github.com/floci-io/floci/issues/11054)）；這個 repo 還沒有用這個 resource 測過。要加的話，`aws_iam_role.logging` 要另外建一個讓 `bedrock.amazonaws.com` assume 的角色：
 
    ```hcl
    resource "aws_bedrock_model_invocation_logging_configuration" "this" {
@@ -320,13 +320,13 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
 
 映像檔分兩步建，`make docker-build` 一次做完：
 
-1. **Floci 的 JVM 映像檔**：從你的 Floci main checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。Docker Hub 上的 `floci/floci` 都是 native 版，adapter 的 `docker/Dockerfile` 要的是 Floci 的 JVM 映像檔，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
+1. **Floci 的 JVM 映像檔**：從你切在 `2.7.0` 的 Floci checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。Docker Hub 上的 `floci/floci` 都是 native 版，adapter 的 `docker/Dockerfile` 要的是 Floci 的 JVM 映像檔，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
 2. **adapter 映像檔**：從 agent-cli-adapters checkout（`ADAPTER_SRC`，v0.2.2）用它的 `docker/Dockerfile` 建，tag 是 `floci-cli:local`（約 2.27 GB，壓縮後 701 MB），在 Floci 映像檔上加 adapter、Claude Code 與 Codex CLI。
 
-adapter 的容器指南（`docs/guide/guide-container.md` 第 1 步）還是從 PR 分支 `45085fa94` 建 Floci，這一步已經過時：`cli` backend 已經在 Floci main 裡。
+adapter 的容器指南（`docs/guide/guide-container.md` 第 1 步）還是從 PR 分支 `45085fa94` 建 Floci，這一步已經過時：Floci 2.7.0 就有 `cli` backend。
 
 ```bash
-export FLOCI_SRC=~/workspace/tools/floci-main            # Floci main，已經用 ./mvnw package 建好
+export FLOCI_SRC=~/workspace/tools/floci-main            # 切在 2.7.0 的 Floci，已經用 ./mvnw package 建好
 export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # 切在 v0.2.2
 make docker-build              # 第一次要幾分鐘，之後用快取
 make docker-up                 # 容器 floci-bedrock-demo，只綁 127.0.0.1:4566
