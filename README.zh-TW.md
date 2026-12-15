@@ -132,17 +132,18 @@ Floci 依模型 ID 決定 InvokeModel 的 body 格式，`app/invoke.py` 也照�
 ## 架構
 
 ```mermaid
-flowchart LR
+flowchart TB
     App["app/invoke.py<br/>(boto3)"]
     TF["terraform/<br/>(hashicorp/aws)"]
-    subgraph Floci ["Floci, 127.0.0.1:4566"]
+    subgraph Floci ["Floci<br/>127.0.0.1:4566"]
         RT["bedrock-runtime<br/>backend=cli"]
-        CP["bedrock control plane<br/>iam, sts, logs"]
+        CP["bedrock<br/>control plane<br/>iam, sts, logs"]
     end
-    Adapter["agent-cli-adapters<br/>v0.2.2"]
-    Claude["claude or codex<br/>(your sign-in)"]
-    App -->|"InvokeModel<br/>InvokeModelWithResponseStream"| RT
-    RT -->|"stdin: Converse JSON<br/>stdout: ConverseStream JSONL"| Adapter
+    Adapter["agent-cli-<br/>adapters<br/>v0.2.2"]
+    Claude["claude<br/>or codex<br/>(your sign-in)"]
+    App -->|"InvokeModel<br/>(or its<br/>stream variant)"| RT
+    RT -->|"stdin:<br/>Converse JSON"| Adapter
+    Adapter -.->|"stdout:<br/>ConverseStream<br/>JSONL"| RT
     Adapter --> Claude
     TF -->|"provider<br/>endpoints"| CP
 ```
