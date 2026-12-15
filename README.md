@@ -44,7 +44,7 @@ Nothing about your code changes shape. The application changes only `endpoint_ur
 <a id="quick-start"></a>
 ## Quick Start
 
-You need a Floci JAR built from main and the agent-cli-adapters binary first; see [Build the prerequisites](#build-the-prerequisites).
+You need a Floci JAR built from the 2.7.0 release and the agent-cli-adapters binary first; see [Build the prerequisites](#build-the-prerequisites).
 
 ```bash
 export FLOCI_JAR=/path/to/floci/target/quarkus-app/quarkus-run.jar
@@ -185,15 +185,15 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `nc` | Used by `make doctor` and `make floci-up` to check the port |
 | Docker | Only with `DOCKER=1`: Docker with Compose v2 (tested with OrbStack); see [Containers](#containers) |
 
-The latest Floci release, 2.6.0, does not include the `cli` backend, so build the JAR from main.
+Floci 2.7.0 is the first release with the `cli` backend. Its release assets are native executables and the `floci/floci` images are native builds, so build the JVM JAR from the `2.7.0` tag, as this demo was tested with a JVM build.
 
 <a id="build-the-prerequisites"></a>
 ## Build the prerequisites
 
-Floci JAR, from main:
+Floci JAR, from the `2.7.0` tag:
 
 ```bash
-git clone https://github.com/floci-io/floci.git && cd floci
+git clone --branch 2.7.0 https://github.com/floci-io/floci.git && cd floci
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
@@ -263,7 +263,7 @@ make floci-down
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` sets it from `FLOCI_PORT`; set it yourself only when running the script directly |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform uses its own `region` variable, also `us-east-1` |
 | `DOCKER` | unset | `make demo`, `make demo-finish`, `make doctor` | `1` runs Floci in the container instead of the JAR; `docker-*` targets always use the container. See [Containers](#containers) |
-| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | Floci main checkout with `target/quarkus-app` built |
+| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | Floci checkout at `2.7.0` with `target/quarkus-app` built |
 | `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters checkout, at v0.2.2 |
 | `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Tag of the Floci JVM image |
 | `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`, `make docker-up`, `make doctor` | Tag of the image the container runs |
@@ -294,9 +294,9 @@ Why: HashiCorp reported unauthorized activity in its CI systems starting Decembe
 
 These wait on Floci fixes.
 
-1. **With an inference profile ARN, Floci must start with `claude,--model,sonnet`.** Floci passes the profile ARN to the adapter unchanged, and adapter v0.2.2 does not recognize it as a Claude model, so it returns `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`. `scripts/start-floci.sh` passes `--model sonnet` by default, so every request is answered by Claude Code's sonnet, whatever the modelId. With `CLI=codex` the default is `codex,--model,gpt-6-sol` for the same reason. Tracked in Floci [#11053](https://github.com/floci-io/floci/issues/11053), plus a matching adapter change.
+1. **With an inference profile ARN, Floci must start with `claude,--model,sonnet`.** Floci passes the profile ARN to the adapter as `modelId`, and adapter v0.2.2 does not recognize it as a Claude model, so it returns `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`. `scripts/start-floci.sh` passes `--model sonnet` by default, so every request is answered by Claude Code's sonnet, whatever the modelId. With `CLI=codex` the default is `codex,--model,gpt-6-sol` for the same reason. Floci 2.7.0 also sends the profile's model ids as `profileModelIds` ([#11053](https://github.com/floci-io/floci/issues/11053)); the adapter change that reads them is open in agent-cli-adapters [#34](https://github.com/maxkuo-gc/agent-cli-adapters/pull/34) and not in a release yet.
 2. **The inference profile is copied from Sonnet 4.6 for now.** Floci's model catalog does not have `us.anthropic.claude-sonnet-5-5` yet, so `data aws_bedrock_inference_profile` returns `couldn't find resource` when reading it. Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` to `us.anthropic.claude-sonnet-5-5`. Calling `us.anthropic.claude-sonnet-5-5` directly as a plain model ID already works today.
-3. **Invocation logging cannot be enabled.** On Floci, `aws_bedrock_model_invocation_logging_configuration` returns `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`, so this repo only creates the log group. Tracked in Floci [#11054](https://github.com/floci-io/floci/issues/11054). Adding the resource below makes apply fail today; once Floci supports it, you can add it, with `aws_iam_role.logging` as a separate role that `bedrock.amazonaws.com` can assume:
+3. **Invocation logging is not set up.** Floci 2.6.0 and earlier answered `aws_bedrock_model_invocation_logging_configuration` with `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`, so this repo only creates the log group. Floci 2.7.0 stores the configuration but delivers no logs ([#11054](https://github.com/floci-io/floci/issues/11054)); this repo has not been tested with the resource yet. To add it, with `aws_iam_role.logging` as a separate role that `bedrock.amazonaws.com` can assume:
 
    ```hcl
    resource "aws_bedrock_model_invocation_logging_configuration" "this" {
@@ -320,13 +320,13 @@ These wait on Floci fixes.
 
 The image is built in two steps, both by `make docker-build`:
 
-1. **Floci JVM image** from your Floci main checkout (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The published `floci/floci` images are native builds, and the adapter's `docker/Dockerfile` expects Floci's JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
+1. **Floci JVM image** from your Floci checkout at `2.7.0` (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The published `floci/floci` images are native builds, and the adapter's `docker/Dockerfile` expects Floci's JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
 2. **Adapter image** from the agent-cli-adapters checkout (`ADAPTER_SRC`, at v0.2.2) with its `docker/Dockerfile`, tagged `floci-cli:local` (about 2.27 GB, 701 MB compressed). It adds the adapter, Claude Code and the Codex CLI on top of the Floci image.
 
-The adapter's container guide (`docs/guide/guide-container.md`, step 1) still builds Floci from the pull request branch `45085fa94`. That step is outdated: the `cli` backend is in Floci main.
+The adapter's container guide (`docs/guide/guide-container.md`, step 1) still builds Floci from the pull request branch `45085fa94`. That step is outdated: the `cli` backend is in Floci 2.7.0.
 
 ```bash
-export FLOCI_SRC=~/workspace/tools/floci-main            # Floci main, built with ./mvnw package
+export FLOCI_SRC=~/workspace/tools/floci-main            # Floci at 2.7.0, built with ./mvnw package
 export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # checked out at v0.2.2
 make docker-build              # first run: a few minutes; later runs reuse the cache
 make docker-up                 # container floci-bedrock-demo on 127.0.0.1:4566 only
