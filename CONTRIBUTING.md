@@ -42,8 +42,9 @@ make doctor
 ## Checks before opening a pull request
 
 ```bash
-shellcheck scripts/*.sh
+shellcheck scripts/*.sh .github/ci/*.sh
 python3 -m py_compile app/invoke.py
+for f in examples/*.json; do jq empty "$f"; done
 terraform -chdir=terraform fmt -check -recursive
 terraform -chdir=terraform init -backend=false -input=false
 terraform -chdir=terraform validate
@@ -58,12 +59,26 @@ make demo
 
 `make demo` calls the model 4 times on your own Claude Code subscription. Say in the PR what you ran and what you saw.
 
+CI runs the checks above and a smoke test: it starts Floci 2.7.0 with the `cli` backend and a fixed answer (`.github/ci/fake-cli.sh`) in place of a signed-in CLI, then runs `terraform apply`, a second `terraform plan` that must show no changes, `app/invoke.py` and `terraform destroy`. It does not test the answers of Claude Code or Codex, so `make demo` is still yours to run.
+
 ## Commits and pull requests
 
 - [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`. English, imperative, no trailing period, for example `fix: stop Floci only after tf-destroy succeeds`.
 - After a PR is open, push fixes as new commits. Do not force-push.
 - Describe what changed, why, and how you verified it.
 - Pull requests are reviewed by Greptile. Reply to each review thread with the commit that fixes it, or the reason not to change it.
+- Open work in progress as a draft. Neither CI nor Greptile runs on a draft; both start when you mark it ready for review.
+
+## Releases
+
+Pushing a version tag that points at `main` creates the GitHub Release, with notes generated from the merged pull requests:
+
+```bash
+git tag v1.2.0 origin/main
+git push origin v1.2.0
+```
+
+A version with a `-`, such as `v1.3.0-rc.1`, is published as a prerelease.
 
 ## License
 
