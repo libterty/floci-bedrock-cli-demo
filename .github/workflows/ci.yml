@@ -1,0 +1,138 @@
+name: CI
+
+# A draft pull request runs nothing: every job is skipped until the PR is marked ready for review
+# (ready_for_review), and pushes to a draft stay skipped too. A push to main runs everything.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  FLOCI_IMAGE: floci/floci:2.7.0
+  TERRAFORM_VERSION: "1.15.8"
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  # The checks CONTRIBUTING.md asks for before opening a pull request.
+  lint:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: shellcheck
+        run: shellcheck scripts/*.sh .github/ci/*.sh
+      - name: Python compiles
+        run: python -m py_compile app/invoke.py
+      - name: Example bodies are JSON
+        run: for f in examples/*.json; do jq empty "$f" || { echo "::error file=$f::not valid JSON"; exit 1; }; done
+      - name: terraform fmt
+        run: terraform -chdir=terraform fmt -check -recursive
+      - name: terraform validate
+        run: |
+          terraform -chdir=terraform init -backend=false -input=false
+          terraform -chdir=terraform validate
+      - name: No em dash
+        run: |
+          if git grep -n $'\xe2\x80\x94'; then
+            echo "::error::Replace each em dash (U+2014) with a colon, comma or period."
+            exit 1
+          fi
+
+  # The demo flow against a real Floci, with a fixed answer instead of a signed-in CLI:
+  # Terraform creates the resources, a second plan shows no drift, invoke.py calls InvokeModel and
+  # InvokeModelWithResponseStream through the inference profile and plain model ids, then Terraform
+  # destroys everything.
+  smoke:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ENDPOINT: http://localhost:4566
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: Start Floci with the cli backend
+        run: |
+          docker run -d --name floci -p 127.0.0.1:4566:4566 \
+            -v "$PWD/.github/ci/fake-cli.sh:/ci/fake-cli.sh:ro" \
+            -e FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli \
+            -e FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND=/ci/fake-cli.sh \
+            "$FLOCI_IMAGE"
+          for _ in $(seq 1 60); do
+            if nc -z 127.0.0.1 4566; then exit 0; fi
+            sleep 1
+          done
+          docker logs floci
+          echo "::error::Floci did not open port 4566 within 60s"
+          exit 1
+      - name: Install the app's dependencies
+        run: pip install -r app/requirements.txt
+      - name: terraform apply
+        run: |
+          terraform -chdir=terraform init -input=false
+          terraform -chdir=terraform apply -auto-approve -input=false -var floci_endpoint="$ENDPOINT"
+      - name: terraform plan shows no drift
+        run: terraform -chdir=terraform plan -detailed-exitcode -input=false -var floci_endpoint="$ENDPOINT"
+      # invoke.py fails only on an exception, so also check that each of the 6 calls (3 model ids,
+      # InvokeModel and the stream) printed the fixed answer of .github/ci/fake-cli.sh.
+      - name: invoke.py
+        env:
+          FLOCI_ENDPOINT: ${{ env.ENDPOINT }}
+        run: |
+          set -euo pipefail
+          python app/invoke.py \
+            --model-id "$(terraform -chdir=terraform output -raw inference_profile_arn)" \
+            --model-id us.anthropic.claude-sonnet-5-5 \
+            --model-id openai.gpt-6-sol | tee "$RUNNER_TEMP/invoke.log"
+          answers="$(grep -c -- '-> blue$' "$RUNNER_TEMP/invoke.log" || true)"
+          if [ "$answers" != 6 ]; then
+            echo "::error::Expected the answer 'blue' from 6 calls, got it from $answers."
+            exit 1
+          fi
+      - name: terraform destroy
+        run: terraform -chdir=terraform destroy -auto-approve -input=false -var floci_endpoint="$ENDPOINT"
+      - name: Floci log
+        if: failure()
+        run: docker logs floci
+
+  # The one check to require in branch protection. A skipped job counts as passed; only a failure
+  # or cancellation blocks.
+  ci-ok:
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: [lint, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Summarize
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              failure|cancelled) echo "A job did not pass."; exit 1 ;;
+            esac
+          done

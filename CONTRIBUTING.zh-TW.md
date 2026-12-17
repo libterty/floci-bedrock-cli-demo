@@ -42,8 +42,9 @@ make doctor
 ## 開 PR 前的檢查
 
 ```bash
-shellcheck scripts/*.sh
+shellcheck scripts/*.sh .github/ci/*.sh
 python3 -m py_compile app/invoke.py
+for f in examples/*.json; do jq empty "$f"; done
 terraform -chdir=terraform fmt -check -recursive
 terraform -chdir=terraform init -backend=false -input=false
 terraform -chdir=terraform validate
@@ -58,12 +59,26 @@ make demo
 
 `make demo` 會用你自己的 Claude Code 訂閱呼叫模型 4 次。請在 PR 裡寫你跑了什麼、看到什麼結果。
 
+CI 會跑上面的檢查，再加一個冒煙測試：啟動 Floci 2.7.0 的 `cli` backend，用固定的回答（`.github/ci/fake-cli.sh`）取代已登入的 CLI，接著跑 `terraform apply`、再跑一次 `terraform plan`（必須沒有變更）、`app/invoke.py`，最後 `terraform destroy`。CI 不會測 Claude Code 或 Codex 實際的回答，所以 `make demo` 還是要自己跑。
+
 ## Commit 與 PR
 
 - 照 [Conventional Commits](https://www.conventionalcommits.org/)：`feat:`、`fix:`、`docs:`、`refactor:`、`test:`、`chore:`。英文、祈使句、結尾不加句號，例如 `fix: stop Floci only after tf-destroy succeeds`。
 - PR 開了之後，修正一律疊新的 commit，不要 force push。
 - PR 描述寫清楚改了什麼、為什麼改、怎麼驗證。
 - PR 會由 Greptile 自動 review。每一則 review 都要回覆：附上修正的 commit，或說明為什麼不改。
+- 還在進行中的工作請開成 draft。draft 不會跑 CI，Greptile 也不會 review；標成 ready for review 之後兩者才開始。
+
+## 發版
+
+push 一個指向 `main` 的版本 tag，就會建立 GitHub Release，release notes 從合併的 PR 自動產生：
+
+```bash
+git tag v1.2.0 origin/main
+git push origin v1.2.0
+```
+
+版本號含 `-` 的，例如 `v1.3.0-rc.1`，會發成 prerelease。
 
 ## 授權
 
