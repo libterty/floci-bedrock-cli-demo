@@ -96,14 +96,22 @@ jobs:
           terraform -chdir=terraform apply -auto-approve -input=false -var floci_endpoint="$ENDPOINT"
       - name: terraform plan shows no drift
         run: terraform -chdir=terraform plan -detailed-exitcode -input=false -var floci_endpoint="$ENDPOINT"
+      # invoke.py fails only on an exception, so also check that each of the 6 calls (3 model ids,
+      # InvokeModel and the stream) printed the fixed answer of .github/ci/fake-cli.sh.
       - name: invoke.py
         env:
           FLOCI_ENDPOINT: ${{ env.ENDPOINT }}
         run: |
+          set -euo pipefail
           python app/invoke.py \
             --model-id "$(terraform -chdir=terraform output -raw inference_profile_arn)" \
             --model-id us.anthropic.claude-sonnet-5-5 \
-            --model-id openai.gpt-6-sol
+            --model-id openai.gpt-6-sol | tee "$RUNNER_TEMP/invoke.log"
+          answers="$(grep -c -- '-> blue$' "$RUNNER_TEMP/invoke.log" || true)"
+          if [ "$answers" != 6 ]; then
+            echo "::error::Expected the answer 'blue' from 6 calls, got it from $answers."
+            exit 1
+          fi
       - name: terraform destroy
         run: terraform -chdir=terraform destroy -auto-approve -input=false -var floci_endpoint="$ENDPOINT"
       - name: Floci log

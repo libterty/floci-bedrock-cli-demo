@@ -11,9 +11,11 @@ on:
   push:
     tags: ["v*"]
 
+# One group per tag: GitHub keeps one running and one waiting run per group and replaces the waiting
+# one, so a shared group would drop the release of a tag pushed while two others are in line.
 # Never cancel: a half-created release is harder to clean up than a queued one.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
