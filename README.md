@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/floci-io/floci"><img src="https://img.shields.io/badge/runs%20on-floci--io%2Ffloci-blue" alt="Runs on Floci"></a>
-  <a href="https://github.com/maxkuo-gc/agent-cli-adapters"><img src="https://img.shields.io/badge/agent--cli--adapters-v0.2.2-555" alt="agent-cli-adapters v0.2.2"></a>
+  <a href="https://github.com/maxkuo-gc/agent-cli-adapters"><img src="https://img.shields.io/badge/agent--cli--adapters-v0.5.0-555" alt="agent-cli-adapters v0.5.0"></a>
   <a href="https://developer.hashicorp.com/terraform"><img src="https://img.shields.io/badge/terraform-%3E%3D%201.6-844FBA?logo=terraform&logoColor=white" alt="Terraform >= 1.6"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-%3E%3D%203.9-3776AB?logo=python&logoColor=white" alt="Python >= 3.9"></a>
   <a href="https://openjdk.org/"><img src="https://img.shields.io/badge/JDK-25-orange" alt="JDK 25"></a>
@@ -64,17 +64,19 @@ Expected output from `make run` (from a real run):
 
 ```text
 [InvokeModel] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
-  -> A clear daytime sky is blue, because the atmosphere scatters short-wavelength blue light more than other colors.
+  -> Blue.
   usage={...}
 [InvokeModelWithResponseStream] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
-  -> A clear daytime sky is blue.
+  -> Blue.
   events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
 [InvokeModel] us.anthropic.claude-sonnet-5-5
-  -> A clear daytime sky is blue.
+  -> A clear daytime sky is blue, because air molecules scatter short-wavelength blue light more than other colors.
   usage={...}
 [InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
   -> A clear daytime sky is blue.
 ```
+
+The `modelId` decides which model answers: the profile ARN goes to Claude Code's claude-sonnet-4-6, the model the profile is copied from, and `us.anthropic.claude-sonnet-5-5` to Sonnet 5.5. A retired Claude model ID is rejected.
 
 <a id="use-codex-instead"></a>
 ### Use Codex instead
@@ -87,7 +89,7 @@ make demo CLI=codex
 make demo KEEP_RUNNING=1 CLI=codex      # or stop at the steady state, then make demo-finish
 ```
 
-`CLI=codex` starts Floci with `CLI_ARGS=codex,--model,gpt-6-sol` and sets `PLAIN_MODEL` to `openai.gpt-6-sol`. An explicit `CLI_ARGS` or `PLAIN_MODEL` still wins. `make doctor CLI=codex` checks `codex` and its sign-in (`codex login status`) instead of `claude`.
+`CLI=codex` starts Floci with `CLI_ARGS=codex,--default-model,gpt-6-sol` and sets `PLAIN_MODEL` to `openai.gpt-6-sol`. `openai.gpt-6-sol` maps to gpt-6-sol directly; `--default-model` has gpt-6-sol also answer model IDs that are not Codex models, such as the profile ARN copied from Sonnet 4.6. Without it the adapter returns `ValidationException: ... is not a Codex model` for those. An explicit `CLI_ARGS` or `PLAIN_MODEL` still wins. `make doctor CLI=codex` checks `codex` and its sign-in (`codex login status`) instead of `claude`.
 
 Floci picks the InvokeModel body format from the model ID, and `app/invoke.py` does the same: an OpenAI Chat Completions body for `openai.*` IDs, an Anthropic Messages body otherwise. Floci's model catalog has no OpenAI system inference profile to copy from, so the Terraform profile stays copied from Sonnet 4.6. Calls through its ARN keep the Anthropic Messages format, and Codex writes the answer. `app/invoke.py --body-format anthropic|openai` overrides the choice.
 
@@ -123,10 +125,10 @@ Calling a model during local development has two blockers today: new team member
 | Same application code | Yes | Yes; only `endpoint_url` changes |
 | Terraform reuse | Yes | Same resources; only the provider block changes |
 | IAM policy enforced on invoke | Yes | No; Floci stores the role and policy but does not check them by default |
-| Answer quality matches the production model | Yes | No; Claude Code's sonnet answers, whatever the `modelId` |
-| Tools and guardrails | Yes | No; verify them in SIT against real Bedrock |
+| Answer quality matches the production model | Yes | No; Claude Code answers. The `modelId` picks the CLI model (a profile ARN by its first model), not the model on Bedrock |
+| Tools and guardrails | Yes | Tools yes (tested with Claude Code): the model asks for a tool and your code runs it. Guardrails no; verify them in SIT against real Bedrock |
 
-Locally you verify that the path works. Quality, tool loops and content filtering still need real Bedrock.
+Locally you verify that the path works, tool round trips included. Quality and content filtering still need real Bedrock.
 
 <a id="architecture"></a>
 ## Architecture
@@ -139,7 +141,7 @@ flowchart TB
         RT["bedrock-runtime<br/>backend=cli"]
         CP["bedrock<br/>control plane<br/>iam, sts, logs"]
     end
-    Adapter["agent-cli-<br/>adapters<br/>v0.2.2"]
+    Adapter["agent-cli-<br/>adapters<br/>v0.5.0"]
     Claude["claude<br/>or codex<br/>(your sign-in)"]
     App -->|"InvokeModel<br/>(or its<br/>stream variant)"| RT
     RT -->|"stdin:<br/>Converse JSON"| Adapter
@@ -201,11 +203,11 @@ export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 
 This produces `target/quarkus-app/quarkus-run.jar`; point `FLOCI_JAR` at it.
 
-agent-cli-adapters v0.2.2:
+agent-cli-adapters v0.5.0:
 
 ```bash
 git clone https://github.com/maxkuo-gc/agent-cli-adapters.git && cd agent-cli-adapters
-git checkout v0.2.2
+git checkout v0.5.0
 go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 ```
 
@@ -256,7 +258,7 @@ make floci-down
 | `JAVA_HOME` | unset: `java` on `PATH` | `make doctor`, `make floci-up` | Must be JDK 25 |
 | `FLOCI_PORT` | `4566` | Makefile, scripts | Pass it to every make command; Terraform and `make run` build the endpoint from it |
 | `CLI` | `claude` | Makefile, `make doctor` | `codex` switches the whole demo to Codex: the CLI `make doctor` checks, `CLI_ARGS` and `PLAIN_MODEL`. See [Use Codex instead](#use-codex-instead) |
-| `CLI_ARGS` | `claude,--model,sonnet`; `codex,--model,gpt-6-sol` with `CLI=codex`. With `DOCKER=1` it also points the adapter at the sign-in folder: `claude,--claude-config-dir,/app/cli-logins/claude,--model,sonnet` or `codex,--codex-home,/app/cli-logins/codex,--model,gpt-6-sol` | `make floci-up`, `make docker-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`; do not drop `--model` (see [Known limitations](#known-limitations)) |
+| `CLI_ARGS` | `claude`; `codex,--default-model,gpt-6-sol` with `CLI=codex`. With `DOCKER=1` it also points the adapter at the sign-in folder: `claude,--claude-config-dir,/app/cli-logins/claude` or `codex,--codex-home,/app/cli-logins/codex,--default-model,gpt-6-sol` | `make floci-up`, `make docker-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`. The `modelId` picks the model; adding `--model <name>` makes one model answer every request |
 | `KEEP_RUNNING` | unset | `make demo` | `1` stops after `run` and leaves Floci and the resources up; finish with `make demo-finish` |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`; `openai.gpt-6-sol` with `CLI=codex` | `make run` | The plain model ID called after the profile ARN |
 | `PYTHON` | `.venv/bin/python` | `make run` | Interpreter for `app/invoke.py` |
@@ -264,7 +266,7 @@ make floci-down
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform uses its own `region` variable, also `us-east-1` |
 | `DOCKER` | unset | `make demo`, `make demo-finish`, `make doctor` | `1` runs Floci in the container instead of the JAR; `docker-*` targets always use the container. See [Containers](#containers) |
 | `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | Floci checkout at `2.7.0` with `target/quarkus-app` built |
-| `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters checkout, at v0.2.2 |
+| `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters checkout, at v0.5.0 |
 | `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Tag of the Floci JVM image |
 | `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`, `make docker-up`, `make doctor` | Tag of the image the container runs |
 
@@ -294,9 +296,8 @@ Why: HashiCorp reported unauthorized activity in its CI systems starting Decembe
 
 These wait on Floci fixes.
 
-1. **With an inference profile ARN, Floci must start with `claude,--model,sonnet`.** Floci passes the profile ARN to the adapter as `modelId`, and adapter v0.2.2 does not recognize it as a Claude model, so it returns `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`. `scripts/start-floci.sh` passes `--model sonnet` by default, so every request is answered by Claude Code's sonnet, whatever the modelId. With `CLI=codex` the default is `codex,--model,gpt-6-sol` for the same reason. Floci 2.7.0 also sends the profile's model ids as `profileModelIds` ([#11053](https://github.com/floci-io/floci/issues/11053)); the adapter change that reads them is open in agent-cli-adapters [#34](https://github.com/maxkuo-gc/agent-cli-adapters/pull/34) and not in a release yet.
-2. **The inference profile is copied from Sonnet 4.6 for now.** Floci's model catalog does not have `us.anthropic.claude-sonnet-5-5` yet, so `data aws_bedrock_inference_profile` returns `couldn't find resource` when reading it. Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` to `us.anthropic.claude-sonnet-5-5`. Calling `us.anthropic.claude-sonnet-5-5` directly as a plain model ID already works today.
-3. **Invocation logging is not set up.** Floci 2.6.0 and earlier answered `aws_bedrock_model_invocation_logging_configuration` with `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`, so this repo only creates the log group. Floci 2.7.0 stores the configuration but delivers no logs ([#11054](https://github.com/floci-io/floci/issues/11054)); this repo has not been tested with the resource yet. To add it, with `aws_iam_role.logging` as a separate role that `bedrock.amazonaws.com` can assume:
+1. **The inference profile is copied from Sonnet 4.6 for now.** Floci's model catalog does not have `us.anthropic.claude-sonnet-5-5` yet, so `data aws_bedrock_inference_profile` returns `couldn't find resource` when reading it. Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` to `us.anthropic.claude-sonnet-5-5`. Calling `us.anthropic.claude-sonnet-5-5` directly as a plain model ID already works today.
+2. **Invocation logging is not set up.** Floci 2.6.0 and earlier answered `aws_bedrock_model_invocation_logging_configuration` with `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`, so this repo only creates the log group. Floci 2.7.0 stores the configuration but delivers no logs ([#11054](https://github.com/floci-io/floci/issues/11054)); this repo has not been tested with the resource yet. To add it, with `aws_iam_role.logging` as a separate role that `bedrock.amazonaws.com` can assume:
 
    ```hcl
    resource "aws_bedrock_model_invocation_logging_configuration" "this" {
@@ -310,24 +311,22 @@ These wait on Floci fixes.
    }
    ```
 
-4. **The adapter rejects requests that include tools or guardrailConfig**, with Claude Code and Codex alike. Locally you only verify that the path works; content filtering and the tool loop still need to be verified in SIT against real Bedrock.
-5. **Answer quality does not match the production model.** Claude Code answers, not the model on Bedrock, so evaluate quality in SIT.
+3. **Guardrails are not applied.** Floci 2.7.0 does not evaluate them during inference, and the adapter rejects a request that includes guardrailConfig, with Claude Code and Codex alike ([#13](https://github.com/libterty/floci-bedrock-cli-demo/issues/13)). Locally you only verify that the path works; content filtering still needs to be verified in SIT against real Bedrock.
+4. **Answer quality does not match the production model.** Claude Code answers, not the model on Bedrock, so evaluate quality in SIT.
 
 <a id="containers"></a>
 ## Containers
 
-`DOCKER=1` runs Floci, the adapter, Claude Code and the Codex CLI in one container instead of the JAR. The host then needs Docker with Compose v2, Terraform, Python and the venv, but no JDK at demo time and no `claude` or `codex` on `PATH`. Tested on OrbStack (arm64) with Floci main at `6c2ff3f6d`, agent-cli-adapters v0.2.2, Claude Code 2.1.337 and Codex CLI 0.170.0.
+`DOCKER=1` runs Floci, the adapter, Claude Code and the Codex CLI in one container instead of the JAR. The host then needs Docker with Compose v2, Terraform, Python and the venv, but no JDK at demo time and no `claude` or `codex` on `PATH`. Tested on OrbStack (arm64) with Floci 2.7.0, agent-cli-adapters v0.5.0, Claude Code 2.1.337 and Codex CLI 0.170.0.
 
 The image is built in two steps, both by `make docker-build`:
 
-1. **Floci JVM image** from your Floci checkout at `2.7.0` (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The published `floci/floci` images are native builds, and the adapter's `docker/Dockerfile` expects Floci's JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
-2. **Adapter image** from the agent-cli-adapters checkout (`ADAPTER_SRC`, at v0.2.2) with its `docker/Dockerfile`, tagged `floci-cli:local` (about 2.27 GB, 701 MB compressed). It adds the adapter, Claude Code and the Codex CLI on top of the Floci image.
-
-The adapter's container guide (`docs/guide/guide-container.md`, step 1) still builds Floci from the pull request branch `45085fa94`. That step is outdated: the `cli` backend is in Floci 2.7.0.
+1. **Floci JVM image** from your Floci checkout at `2.7.0` (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The adapter's container guide starts from the published native image `floci/floci:2.7.0`; this demo has only been tested on the JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
+2. **Adapter image** from the agent-cli-adapters checkout (`ADAPTER_SRC`, at v0.5.0) with its `docker/Dockerfile`, tagged `floci-cli:local` (about 2.26 GB). It adds the adapter, Claude Code and the Codex CLI on top of the Floci image.
 
 ```bash
 export FLOCI_SRC=~/workspace/tools/floci-main            # Floci at 2.7.0, built with ./mvnw package
-export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # checked out at v0.2.2
+export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # checked out at v0.5.0
 make docker-build              # first run: a few minutes; later runs reuse the cache
 make docker-up                 # container floci-bedrock-demo on 127.0.0.1:4566 only
 make docker-login              # sign in to Claude Code inside the container, once

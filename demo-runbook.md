@@ -41,7 +41,7 @@ An existing `floci-main` checkout built from main: run `git fetch --tags && git 
 ```bash
 cd ~/workspace/tools
 git clone https://github.com/maxkuo-gc/agent-cli-adapters.git && cd agent-cli-adapters
-git checkout v0.2.2
+git checkout v0.5.0
 mkdir -p ~/bin && go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 ```
 
@@ -98,19 +98,19 @@ To run everything at once: `make demo`.
 
 To stop after step 4 and show the AWS CLI commands in section 4: `make demo KEEP_RUNNING=1`, then `make demo-finish` to run steps 5 and 6. Together they equal one `make demo`.
 
-To have Codex answer instead of Claude Code, add `CLI=codex` to `make doctor`, `make floci-up`, `make run`, `make demo` and `make demo KEEP_RUNNING=1`. `make demo-finish` does not need it. Floci then runs `codex,--model,gpt-6-sol`, and the plain model ID in step 4 becomes `openai.gpt-6-sol` with an OpenAI Chat Completions body. The profile ARN keeps the Anthropic Messages body, because the profile is copied from an Anthropic one.
+To have Codex answer instead of Claude Code, add `CLI=codex` to `make doctor`, `make floci-up`, `make run`, `make demo` and `make demo KEEP_RUNNING=1`. `make demo-finish` does not need it. Floci then runs `codex,--default-model,gpt-6-sol`, so gpt-6-sol also answers the profile ARN, and the plain model ID in step 4 becomes `openai.gpt-6-sol` with an OpenAI Chat Completions body. The profile ARN keeps the Anthropic Messages body, because the profile is copied from an Anthropic one.
 
 ### Expected output (step 4)
 
 ```text
 [InvokeModel] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
-  -> A clear daytime sky is blue, because the atmosphere scatters short-wavelength blue light more than other colors.
+  -> Blue.
   usage={...}
 [InvokeModelWithResponseStream] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
-  -> A clear daytime sky is blue.
+  -> Blue.
   events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
 [InvokeModel] us.anthropic.claude-sonnet-5-5
-  -> A clear daytime sky is blue.
+  -> A clear daytime sky is blue, because air molecules scatter short-wavelength blue light more than other colors.
   usage={...}
 [InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
   -> A clear daytime sky is blue.
@@ -133,7 +133,7 @@ With `CLI=codex` (from a real run):
   events=['chat.completion.chunk']
 ```
 
-The model's answers differ on every run; the same format means success.
+The model's answers differ on every run; the same format means success. With Claude Code, the profile ARN is answered by Sonnet 4.6, the model the profile is copied from, and `us.anthropic.claude-sonnet-5-5` by Sonnet 5.5.
 
 ### Optional extras to show
 
@@ -144,7 +144,7 @@ tail -f .floci/floci.log                        # in another terminal, watch the
 
 ## 4. AWS CLI demo: Bedrock input and output
 
-This section shows the same Bedrock APIs with the AWS CLI, so the audience sees the raw request and response instead of Python code. It needs aws-cli v2 and `jq`. It calls the model 4 more times (4.3 through 4.5); everything else answers without the model.
+This section shows the same Bedrock APIs with the AWS CLI, so the audience sees the raw request and response instead of Python code. It needs aws-cli v2 and `jq`. It calls the model 6 more times (4.3 through 4.6); everything else answers without the model.
 
 ### 4.1 Stop at a steady state
 
@@ -156,7 +156,7 @@ PROFILE_ARN="$(terraform -chdir=terraform output -raw inference_profile_arn)"
 
 `make demo KEEP_RUNNING=1` leaves Floci running and the Terraform resources in place, and prints the next steps. `make -s aws-env` prints the `export` lines for `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID=test`, `AWS_SECRET_ACCESS_KEY=test` and `AWS_DEFAULT_REGION=us-east-1`. If you use `FLOCI_PORT=4599`, add it to both make commands. If `AWS_PROFILE` or `AWS_REGION` is set in your shell, `unset` them first. All commands below run from the repo root; the request files are in `examples/`, and response files go to `out/` (gitignored).
 
-For a Codex demo, start with `make demo KEEP_RUNNING=1 CLI=codex` and use 4.7 in place of 4.3 through 4.5. When you are done, finish the run with 4.9.
+For a Codex demo, start with `make demo KEEP_RUNNING=1 CLI=codex` and use 4.8 in place of 4.3 through 4.5. When you are done, finish the run with 4.10.
 
 ### 4.2 Control plane: models and the inference profile
 
@@ -332,19 +332,58 @@ aws bedrock-runtime count-tokens --model-id anthropic.claude-sonnet-4-6 \
 
 Streaming: aws-cli v2 has no `converse-stream` or `invoke-model-with-response-stream` command (checked on 2.36.25: `aws bedrock-runtime help` does not list them), because the CLI does not handle event-stream responses. Show streaming with `make run` or `app/invoke.py --mode stream` instead.
 
-### 4.6 Errors worth showing
+### 4.6 Converse with a tool: toolUse out, toolResult back in
 
-A request with tools is rejected by the adapter before the model is called:
+`examples/tool-config.json` defines one tool, `get_weather`. The model does not run it: it answers with a `toolUse` block and `stopReason` `tool_use`, your code runs the tool, and the next request sends the result back. This calls the model 2 times.
 
 ```bash
+mkdir -p out
 aws bedrock-runtime converse --model-id us.anthropic.claude-sonnet-5-5 \
-  --messages file://examples/converse-messages.json \
-  --tool-config file://examples/tool-config.json
+  --messages '[{"role":"user","content":[{"text":"What is the weather in Taipei right now? Use the tool."}]}]' \
+  --tool-config file://examples/tool-config.json \
+  --cli-read-timeout 330 > out/tool-use.json
+jq '{stopReason, content: .output.message.content}' out/tool-use.json
 ```
 
-```text
-aws: [ERROR]: An error occurred (ValidationException) when calling the Converse operation: toolConfig is not supported by agent-cli-adapters yet.
+```json
+{
+  "stopReason": "tool_use",
+  "content": [
+    {
+      "toolUse": {
+        "toolUseId": "toolu_<id>",
+        "name": "get_weather",
+        "input": {
+          "city": "Taipei"
+        }
+      }
+    }
+  ]
+}
 ```
+
+`examples/converse-tool-result.json` holds the question, the assistant's `toolUse` and a user `toolResult` with the weather your code would have fetched. `TOOL_USE_ID` in it stands for the id from the first call; `sed` fills it in:
+
+```bash
+TOOL_USE_ID="$(jq -r '.output.message.content[] | select(.toolUse) | .toolUse.toolUseId' out/tool-use.json)"
+sed "s/TOOL_USE_ID/$TOOL_USE_ID/g" examples/converse-tool-result.json > out/tool-result.json
+aws bedrock-runtime converse --model-id us.anthropic.claude-sonnet-5-5 \
+  --messages file://out/tool-result.json \
+  --tool-config file://examples/tool-config.json \
+  --cli-read-timeout 330 \
+  --query '{text:output.message.content[0].text,stopReason:stopReason}'
+```
+
+```json
+{
+    "text": "It's light rain in Taipei right now, and the temperature is 19°C.",
+    "stopReason": "end_turn"
+}
+```
+
+The second request still needs `--tool-config`: a request with `toolUse` or `toolResult` blocks and no `toolConfig` returns `ValidationException`.
+
+### 4.7 Errors worth showing
 
 An application inference profile that does not exist returns 404 (the ARN is the real one with its id replaced):
 
@@ -359,9 +398,9 @@ aws: [ERROR]: An error occurred (ResourceNotFoundException) when calling the Inv
 
 Use `invoke-model` for this case. With the same ARN, `converse` currently does not return 404 in Floci: it passes the request on and the model answers, which also spends quota.
 
-### 4.7 With Codex: an OpenAI model ID and the OpenAI body
+### 4.8 With Codex: an OpenAI model ID and the OpenAI body
 
-Use these in place of 4.3 through 4.5 after `make demo KEEP_RUNNING=1 CLI=codex`; the `eval` and `PROFILE_ARN` lines from 4.1 are the same. They call the model 2 times. The control plane in 4.2 is unchanged: Floci's catalog has no OpenAI models (`aws bedrock list-foundation-models --by-provider openai` returns `[]`), yet the runtime accepts `openai.gpt-6-sol`. The tool request in 4.6 returns the same error with Codex.
+Use these in place of 4.3 through 4.5 after `make demo KEEP_RUNNING=1 CLI=codex`; the `eval` and `PROFILE_ARN` lines from 4.1 are the same. They call the model 2 times. The control plane in 4.2 is unchanged: Floci's catalog has no OpenAI models (`aws bedrock list-foundation-models --by-provider openai` returns `[]`), yet the runtime accepts `openai.gpt-6-sol`. The tool round trip in 4.6 was run with Claude Code only; it has not been tried with Codex here.
 
 Converse with an OpenAI model ID. The Converse request has the same shape for every model:
 
@@ -424,7 +463,7 @@ aws bedrock-runtime invoke-model --model-id "$PROFILE_ARN" \
 aws: [ERROR]: An error occurred (ValidationException) when calling the InvokeModel operation: anthropic_version must be bedrock-2023-05-31.
 ```
 
-### 4.8 Free-text chat
+### 4.9 Free-text chat
 
 Define two shell helpers in the same terminal, from the repo directory. Paste the whole block, including the `ask() {` and `chat() {` lines and their closing `}`: pasting only the inner lines sends an empty message, and Floci answers `ValidationException: The last message has no text`.
 
@@ -459,7 +498,6 @@ chat
 - `chat` keeps the conversation: each turn sends the whole history through `converse`, so the model sees the earlier turns. Press Enter on an empty line to leave.
 - With Codex, set `MODEL=openai.gpt-6-sol` before calling them.
 - Each question calls the model through the same `converse` API your application uses, so it spends your subscription quota. Answers take a few seconds to tens of seconds; `--cli-read-timeout 330` keeps the AWS CLI's default 60-second read timeout from cutting them off. The AWS CLI does not stream, so the answer prints when it is complete.
-- agent-cli-adapters flattens a multi-turn conversation into one prompt for the CLI, so long chats are not handled exactly as Bedrock would.
 - The helpers live only in this terminal session; paste them again in a new terminal.
 
 Observed (the question was asked in Chinese: "introduce yourself in one sentence"):
@@ -469,7 +507,7 @@ $ ask 用一句話介紹你自己
 我是基於 Anthropic 的 Claude Agent SDK 打造的 Claude 代理,可以協助你處理寫程式、分析檔案與執行各種終端機任務。
 ```
 
-### 4.9 Finish the run
+### 4.10 Finish the run
 
 ```bash
 make demo-finish                        # tf-destroy, then floci-down
@@ -483,10 +521,9 @@ Answer honestly when asked. Do not let the audience think local equals productio
 
 | Limitation | Reason | When it gets fixed |
 |---|---|---|
-| Whatever `modelId` you pass, Claude Code's sonnet answers (with `CLI=codex`, Codex's gpt-6-sol) | When called with a profile ARN, adapter v0.2.2 cannot tell which model it is, so Floci always starts with `claude,--model,sonnet` (or `codex,--model,gpt-6-sol`) | Floci 2.7.0 already sends the profile's models ([#11053](https://github.com/floci-io/floci/issues/11053)); waits for an adapter release with agent-cli-adapters [#34](https://github.com/maxkuo-gc/agent-cli-adapters/pull/34) |
 | The inference profile is copied from Sonnet 4.6 | Floci's model catalog does not have Sonnet 5.x yet | Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` |
 | No invocation logging | This repo does not set up `aws_bedrock_model_invocation_logging_configuration`; Floci 2.7.0 stores the configuration but delivers no logs | Add the resource and test it on 2.7.0 ([#11054](https://github.com/floci-io/floci/issues/11054)) |
-| Requests with tools are rejected; guardrails are not applied | adapter v0.2.2 does not support tools; Floci does not evaluate guardrails during inference | The tool loop and content filtering still need to be verified in SIT against real Bedrock |
+| Guardrails are not applied | Floci 2.7.0 does not evaluate guardrails during inference, and the adapter rejects a request with guardrailConfig | Waits on a later Floci ([#13](https://github.com/libterty/floci-bedrock-cli-demo/issues/13)); verify content filtering in SIT against real Bedrock |
 | Answer quality does not match the production model | Claude Code answers, not the model on Bedrock | Locally you only verify that the flow works; quality evaluation happens in SIT |
 
 ## 6. When things go wrong
@@ -499,7 +536,8 @@ Answer honestly when asked. Do not let the audience think local equals productio
 | `claude CLI not on PATH` or `codex CLI not on PATH` | Not installed, or PATH not set | `which claude` or `which codex`; reopen the terminal if needed |
 | `Floci exited during startup` | Usually JAVA_HOME is not 25 | Check `.floci/floci.log` and confirm `JAVA_HOME` |
 | `make run` hangs for a long time | Claude Code is still answering, or the quota is used up | Wait up to 5 minutes; if the quota is used up, reschedule the demo |
-| `ValidationException: ... is not a Claude model` | Floci was started without `--model sonnet` | Do not override `CLI_ARGS`; run `make floci-down`, then `make floci-up` |
+| `ValidationException: ... is not a Claude model` or `... is not a Codex model` | The `modelId`, or the first model of the profile, is not a model of the CLI that answers, for example an `openai.*` ID without `CLI=codex`. With Codex it appears only when `CLI_ARGS` was overridden without `--default-model` | Use a model ID of that CLI, or restart with the default `CLI_ARGS`: `make floci-down`, then `make floci-up` |
+| `ValidationException: ... does not name a current Claude model` | The model ID names a retired Claude model | Use a current one, such as `us.anthropic.claude-sonnet-5-5` |
 | `ValidationException: anthropic_version must be bedrock-2023-05-31` | An OpenAI body was sent to the profile ARN or an Anthropic model ID | Send the OpenAI body only to `openai.*` model IDs; the profile ARN takes the Anthropic body |
 | `ThrottlingException` | Claude Code quota hit its limit | Wait for the quota to recover; do not use it up before the demo |
 | `tf-check` shows changes | Floci version differs from the rehearsal | Rebuild the JAR and rehearse again, or skip this step |
@@ -540,7 +578,7 @@ Floci, the adapter, Claude Code and the Codex CLI run in one container (`compose
 
 ### 9.1 The day before: build the image and sign in
 
-You still need the Floci build from 1.2 (`target/quarkus-app`) and an agent-cli-adapters checkout at v0.2.2 (1.3); you do not need `ADAPTER_BIN` or `claude` and `codex` on the host. The published `floci/floci` images are native builds, so `make docker-build` packages your Floci 2.7.0 build as a JVM image. The adapter's container guide still builds Floci from a pull request branch; that step is outdated, Floci 2.7.0 has the `cli` backend.
+You still need the Floci build from 1.2 (`target/quarkus-app`) and an agent-cli-adapters checkout at v0.5.0 (1.3); you do not need `ADAPTER_BIN` or `claude` and `codex` on the host. The published `floci/floci` images are native builds; `make docker-build` packages your Floci 2.7.0 build as a JVM image, the one this demo was tested on. The adapter's container guide starts from the native image instead.
 
 ```bash
 cd ~/workspace/me/floci-bedrock-cli-demo
