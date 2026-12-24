@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -67,6 +69,8 @@ jobs:
       ENDPOINT: http://localhost:4566
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -118,21 +122,23 @@ jobs:
         if: failure()
         run: docker logs floci
 
-  # The one check to require in branch protection. A skipped job counts as passed; only a failure
-  # or cancellation blocks.
+  # The only required status check. Add every new job to needs; its name stays stable.
+  # always(): a skipped required check counts as passing, so ci-ok must run even when a job fails.
+  # The draft guard is the only exception: a draft cannot be merged.
   ci-ok:
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs: [lint, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Summarize
+      - name: Require every job to succeed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "job results: $RESULTS"
-          for r in $RESULTS; do
-            case "$r" in
-              failure|cancelled) echo "A job did not pass."; exit 1 ;;
-            esac
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "ci-ok: a required job did not succeed ($result)."
+              exit 1
+            fi
           done

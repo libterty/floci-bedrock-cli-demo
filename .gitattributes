@@ -1,0 +1,3 @@
+# Scripts run in Linux containers and CI; a CRLF checkout breaks their shebang and the Makefile.
+*.sh text eol=lf
+Makefile text eol=lf
