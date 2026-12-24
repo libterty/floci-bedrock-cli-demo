@@ -1,0 +1,42 @@
+# github-actions, terraform and pip.
+# Once a month, minor and patch bumps grouped into one PR; a new release waits 7 days (cooldown).
+# The workflows pin actions by commit SHA; dependabot keeps the SHA pin when it bumps them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    labels: [dependencies]
+  # hashicorp/aws stays on the exact pin in terraform/versions.tf until HashiCorp closes
+  # HCSEC-2026-64 ("Provider version" in README.md). Remove the ignore entry then.
+  - package-ecosystem: terraform
+    directory: /terraform
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: hashicorp/aws
+    groups:
+      terraform-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    labels: [dependencies]
+  - package-ecosystem: pip
+    directory: /app
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      pip-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    labels: [dependencies]
