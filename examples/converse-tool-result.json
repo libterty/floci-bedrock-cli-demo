@@ -1,0 +1,5 @@
+[
+  {"role": "user", "content": [{"text": "What is the weather in Taipei right now? Use the tool."}]},
+  {"role": "assistant", "content": [{"toolUse": {"toolUseId": "TOOL_USE_ID", "name": "get_weather", "input": {"city": "Taipei"}}}]},
+  {"role": "user", "content": [{"toolResult": {"toolUseId": "TOOL_USE_ID", "content": [{"json": {"city": "Taipei", "condition": "light rain", "temperatureC": 19}}]}}]}
+]

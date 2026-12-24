@@ -5,7 +5,7 @@ set -euo pipefail
 : "${FLOCI_JAR:?set FLOCI_JAR to floci/target/quarkus-app/quarkus-run.jar}"
 : "${ADAPTER_BIN:?set ADAPTER_BIN to the agent-cli-adapters binary}"
 FLOCI_PORT="${FLOCI_PORT:-4566}"
-CLI_ARGS="${CLI_ARGS:-claude,--model,sonnet}"
+CLI_ARGS="${CLI_ARGS:-claude}"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 STATE_DIR="$(cd "$(dirname "$0")/.." && pwd)/.floci"
 

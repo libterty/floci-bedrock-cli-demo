@@ -41,7 +41,7 @@ ls target/quarkus-app/quarkus-run.jar
 ```bash
 cd ~/workspace/tools
 git clone https://github.com/maxkuo-gc/agent-cli-adapters.git && cd agent-cli-adapters
-git checkout v0.2.2
+git checkout v0.5.0
 mkdir -p ~/bin && go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 ```
 
@@ -98,19 +98,19 @@ make doctor
 
 想在步驟 4 之後停下來，示範第 4 節的 AWS CLI 指令：先跑 `make demo KEEP_RUNNING=1`，示範完再跑 `make demo-finish` 完成步驟 5、6。兩個加起來等於跑一次 `make demo`。
 
-要改由 Codex 回答，在 `make doctor`、`make floci-up`、`make run`、`make demo` 和 `make demo KEEP_RUNNING=1` 後面加 `CLI=codex`；`make demo-finish` 不用加。這時 Floci 跑的是 `codex,--model,gpt-6-sol`，步驟 4 的一般模型 ID 換成 `openai.gpt-6-sol`，body 用 OpenAI Chat Completions 格式。profile ARN 還是用 Anthropic Messages body，因為這個設定檔是從 Anthropic 的設定檔複製來的。
+要改由 Codex 回答，在 `make doctor`、`make floci-up`、`make run`、`make demo` 和 `make demo KEEP_RUNNING=1` 後面加 `CLI=codex`；`make demo-finish` 不用加。這時 Floci 跑的是 `codex,--default-model,gpt-6-sol`，profile ARN 也交給 gpt-6-sol 回答；步驟 4 的一般模型 ID 換成 `openai.gpt-6-sol`，body 用 OpenAI Chat Completions 格式。profile ARN 還是用 Anthropic Messages body，因為這個設定檔是從 Anthropic 的設定檔複製來的。
 
 ### 預期輸出（步驟 4）
 
 ```text
 [InvokeModel] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
-  -> A clear daytime sky is blue, because the atmosphere scatters short-wavelength blue light more than other colors.
+  -> Blue.
   usage={...}
 [InvokeModelWithResponseStream] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
-  -> A clear daytime sky is blue.
+  -> Blue.
   events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
 [InvokeModel] us.anthropic.claude-sonnet-5-5
-  -> A clear daytime sky is blue.
+  -> A clear daytime sky is blue, because air molecules scatter short-wavelength blue light more than other colors.
   usage={...}
 [InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
   -> A clear daytime sky is blue.
@@ -133,7 +133,7 @@ make doctor
   events=['chat.completion.chunk']
 ```
 
-模型的回答每次會不一樣，格式相同就是成功。
+模型的回答每次會不一樣，格式相同就是成功。用 Claude Code 時，profile ARN 由 Sonnet 4.6 回答（設定檔就是從它複製來的），`us.anthropic.claude-sonnet-5-5` 由 Sonnet 5.5 回答。
 
 ### 可以順便展示的
 
@@ -144,7 +144,7 @@ tail -f .floci/floci.log                        # 另開一個終端機看 Floci
 
 ## 4. 用 AWS CLI 示範 Bedrock 的輸入與輸出
 
-這一節改用 AWS CLI 呼叫同樣的 Bedrock API，讓聽眾直接看到原始的請求和回應，不用看 Python 程式。需要 aws-cli v2 和 `jq`。這一節會再呼叫模型 4 次（4.3 到 4.5），其他指令都不會用到模型。
+這一節改用 AWS CLI 呼叫同樣的 Bedrock API，讓聽眾直接看到原始的請求和回應，不用看 Python 程式。需要 aws-cli v2 和 `jq`。這一節會再呼叫模型 6 次（4.3 到 4.6），其他指令都不會用到模型。
 
 ### 4.1 停在穩定狀態
 
@@ -156,7 +156,7 @@ PROFILE_ARN="$(terraform -chdir=terraform output -raw inference_profile_arn)"
 
 `make demo KEEP_RUNNING=1` 跑完後 Floci 繼續跑、Terraform 資源也留著，最後會印出接下來要做什麼。`make -s aws-env` 印出 `AWS_ENDPOINT_URL`、`AWS_ACCESS_KEY_ID=test`、`AWS_SECRET_ACCESS_KEY=test`、`AWS_DEFAULT_REGION=us-east-1` 的 `export`。用 `FLOCI_PORT=4599` 的話，兩個 make 都要加。終端機裡有設 `AWS_PROFILE` 或 `AWS_REGION` 的話，先 `unset`。以下指令都在 repo 根目錄跑；請求檔放在 `examples/`，回應檔寫到 `out/`（已在 .gitignore）。
 
-用 Codex demo 時，先跑 `make demo KEEP_RUNNING=1 CLI=codex`，4.3 到 4.5 改用 4.7 的指令。示範完照 4.9 收尾。
+用 Codex demo 時，先跑 `make demo KEEP_RUNNING=1 CLI=codex`，4.3 到 4.5 改用 4.8 的指令。示範完照 4.10 收尾。
 
 ### 4.2 Control plane：模型與推論設定檔
 
@@ -332,19 +332,58 @@ aws bedrock-runtime count-tokens --model-id anthropic.claude-sonnet-4-6 \
 
 串流：aws-cli v2 沒有 `converse-stream` 和 `invoke-model-with-response-stream` 指令（2.36.25 實測，`aws bedrock-runtime help` 裡沒有），因為 CLI 不處理 event stream 回應。要示範串流請用 `make run` 或 `app/invoke.py --mode stream`。
 
-### 4.6 值得展示的錯誤
+### 4.6 Converse 帶工具：模型回 toolUse，再把 toolResult 送回去
 
-帶 tools 的請求，在呼叫模型前就被 adapter 拒絕：
+`examples/tool-config.json` 定義了一個工具 `get_weather`。模型不會自己執行它，而是回一個 `toolUse` 區塊，`stopReason` 是 `tool_use`；由你的程式執行工具，下一個請求再把結果送回去。這裡會呼叫模型 2 次。
 
 ```bash
+mkdir -p out
 aws bedrock-runtime converse --model-id us.anthropic.claude-sonnet-5-5 \
-  --messages file://examples/converse-messages.json \
-  --tool-config file://examples/tool-config.json
+  --messages '[{"role":"user","content":[{"text":"What is the weather in Taipei right now? Use the tool."}]}]' \
+  --tool-config file://examples/tool-config.json \
+  --cli-read-timeout 330 > out/tool-use.json
+jq '{stopReason, content: .output.message.content}' out/tool-use.json
 ```
 
-```text
-aws: [ERROR]: An error occurred (ValidationException) when calling the Converse operation: toolConfig is not supported by agent-cli-adapters yet.
+```json
+{
+  "stopReason": "tool_use",
+  "content": [
+    {
+      "toolUse": {
+        "toolUseId": "toolu_<id>",
+        "name": "get_weather",
+        "input": {
+          "city": "Taipei"
+        }
+      }
+    }
+  ]
+}
 ```
+
+`examples/converse-tool-result.json` 裡有原本的問題、assistant 的 `toolUse`，以及一則 user 的 `toolResult`，內容是你的程式查到的天氣。檔案裡的 `TOOL_USE_ID` 代表第一次呼叫拿到的 id，用 `sed` 填進去：
+
+```bash
+TOOL_USE_ID="$(jq -r '.output.message.content[] | select(.toolUse) | .toolUse.toolUseId' out/tool-use.json)"
+sed "s/TOOL_USE_ID/$TOOL_USE_ID/g" examples/converse-tool-result.json > out/tool-result.json
+aws bedrock-runtime converse --model-id us.anthropic.claude-sonnet-5-5 \
+  --messages file://out/tool-result.json \
+  --tool-config file://examples/tool-config.json \
+  --cli-read-timeout 330 \
+  --query '{text:output.message.content[0].text,stopReason:stopReason}'
+```
+
+```json
+{
+    "text": "It's light rain in Taipei right now, and the temperature is 19°C.",
+    "stopReason": "end_turn"
+}
+```
+
+第二個請求也要帶 `--tool-config`：請求裡有 `toolUse` 或 `toolResult` 區塊卻沒有 `toolConfig`，會回 `ValidationException`。
+
+### 4.7 值得展示的錯誤
 
 不存在的應用程式推論設定檔會回 404（ARN 是真的那個，只把 id 換掉）：
 
@@ -359,9 +398,9 @@ aws: [ERROR]: An error occurred (ResourceNotFoundException) when calling the Inv
 
 這個情境要用 `invoke-model` 示範。同一個 ARN 改用 `converse`，Floci 目前不會回 404：請求會照樣送出、模型照樣回答，也會用掉額度。
 
-### 4.7 改用 Codex：OpenAI 模型 ID 與 OpenAI body
+### 4.8 改用 Codex：OpenAI 模型 ID 與 OpenAI body
 
-跑完 `make demo KEEP_RUNNING=1 CLI=codex` 之後，用這幾個指令取代 4.3 到 4.5；4.1 的 `eval` 和 `PROFILE_ARN` 兩行不變。這裡會呼叫模型 2 次。4.2 的 control plane 不受影響：Floci 的模型目錄沒有 OpenAI 模型（`aws bedrock list-foundation-models --by-provider openai` 回 `[]`），但 runtime 照樣接受 `openai.gpt-6-sol`。4.6 帶 tools 的請求在 Codex 下也回一樣的錯誤。
+跑完 `make demo KEEP_RUNNING=1 CLI=codex` 之後，用這幾個指令取代 4.3 到 4.5；4.1 的 `eval` 和 `PROFILE_ARN` 兩行不變。這裡會呼叫模型 2 次。4.2 的 control plane 不受影響：Floci 的模型目錄沒有 OpenAI 模型（`aws bedrock list-foundation-models --by-provider openai` 回 `[]`），但 runtime 照樣接受 `openai.gpt-6-sol`。4.6 的工具來回只用 Claude Code 跑過，還沒用 Codex 試。
 
 用 OpenAI 模型 ID 呼叫 Converse。Converse 的請求格式對每個模型都一樣：
 
@@ -424,7 +463,7 @@ aws bedrock-runtime invoke-model --model-id "$PROFILE_ARN" \
 aws: [ERROR]: An error occurred (ValidationException) when calling the InvokeModel operation: anthropic_version must be bedrock-2023-05-31.
 ```
 
-### 4.8 自由對話
+### 4.9 自由對話
 
 在 repo 目錄下、同一個終端機定義兩個 shell 函式。整段一起貼上，包括 `ask() {`、`chat() {` 這兩行和結尾的 `}`：只貼中間幾行的話，送出去的訊息是空的，Floci 會回 `ValidationException: The last message has no text`。
 
@@ -459,7 +498,6 @@ chat
 - `chat`：保留對話內容，每一輪都把完整歷史透過 `converse` 送出，所以模型看得到前面的對話。直接按 Enter 送出空白行就離開。
 - 用 Codex 時，先設定 `MODEL=openai.gpt-6-sol` 再呼叫。
 - 每個問題都會透過跟你的應用程式相同的 `converse` API 呼叫模型，所以會用掉訂閱額度。回答要幾秒到幾十秒；加 `--cli-read-timeout 330` 是為了避免 AWS CLI 預設 60 秒的讀取逾時先把它切斷。AWS CLI 不支援串流，所以要等整段回答完成才一次印出來。
-- agent-cli-adapters 會把多輪對話攤平成一段文字交給 CLI，所以長對話的處理方式跟真的 Bedrock 不完全一樣。
 - 這兩個函式只在當下這個終端機有效，開新的終端機要重新貼一次。
 
 實測：
@@ -469,7 +507,7 @@ $ ask 用一句話介紹你自己
 我是基於 Anthropic 的 Claude Agent SDK 打造的 Claude 代理,可以協助你處理寫程式、分析檔案與執行各種終端機任務。
 ```
 
-### 4.9 收尾
+### 4.10 收尾
 
 ```bash
 make demo-finish                        # tf-destroy，再 floci-down
@@ -483,10 +521,9 @@ make demo-finish                        # tf-destroy，再 floci-down
 
 | 限制 | 原因 | 何時解決 |
 |---|---|---|
-| 不管 `modelId` 填什麼，都是 Claude Code 的 sonnet 在回答（`CLI=codex` 時是 Codex 的 gpt-6-sol） | 用 profile ARN 呼叫時，adapter v0.2.2 認不出是哪個模型，所以啟動時固定帶 `claude,--model,sonnet`（或 `codex,--model,gpt-6-sol`） | Floci 2.7.0 已經會送出設定檔的模型（[#11053](https://github.com/floci-io/floci/issues/11053)）；等 agent-cli-adapters [#34](https://github.com/maxkuo-gc/agent-cli-adapters/pull/34) 發布 |
 | inference profile 是從 Sonnet 4.6 複製 | Floci 的模型目錄還沒有 Sonnet 5.x | 目錄補上後，改 `terraform/variables.tf` 的 `source_inference_profile_id` |
 | 沒有 invocation logging | 這個 repo 沒有設定 `aws_bedrock_model_invocation_logging_configuration`；Floci 2.7.0 會儲存設定，但不會送出 log | 加上這個 resource 並在 2.7.0 測過（[#11054](https://github.com/floci-io/floci/issues/11054)） |
-| 帶 tools 的請求會被拒絕；guardrail 不會套用 | adapter v0.2.2 不支援 tools；Floci 推論時不評估 guardrail | 工具迴圈和內容過濾仍要在 SIT 用真的 Bedrock 驗 |
+| guardrail 不會套用 | Floci 2.7.0 推論時不評估 guardrail，帶 guardrailConfig 的請求也會被 adapter 拒絕 | 等之後的 Floci（[#13](https://github.com/libterty/floci-bedrock-cli-demo/issues/13)）；內容過濾仍要在 SIT 用真的 Bedrock 驗 |
 | 回答品質不等於正式模型 | 回答的是 Claude Code，不是 Bedrock 上的那個模型 | 本機只驗「流程通不通」，品質評估在 SIT 做 |
 
 ## 6. 出問題時
@@ -499,7 +536,8 @@ make demo-finish                        # tf-destroy，再 floci-down
 | `claude CLI not on PATH` 或 `codex CLI not on PATH` | 沒裝或 PATH 沒設 | `which claude` 或 `which codex`，必要時重開終端機 |
 | `Floci exited during startup` | 多半是 JAVA_HOME 不是 25 | 看 `.floci/floci.log`，確認 `JAVA_HOME` |
 | `make run` 卡很久 | Claude Code 正在回答，或額度用完 | 等最多 5 分鐘；額度用完就換時間 demo |
-| `ValidationException: ... is not a Claude model` | Floci 沒帶 `--model sonnet` 啟動 | 不要覆寫 `CLI_ARGS`，用 `make floci-down` 再 `make floci-up` |
+| `ValidationException: ... is not a Claude model` 或 `... is not a Codex model` | `modelId`（或設定檔的第一個模型）不是負責回答的 CLI 的模型，例如沒加 `CLI=codex` 就送 `openai.*` ID。用 Codex 時，只有覆寫了 `CLI_ARGS` 又沒帶 `--default-model` 才會出現 | 改用那個 CLI 的模型 ID，或用預設的 `CLI_ARGS` 重新啟動：`make floci-down` 再 `make floci-up` |
+| `ValidationException: ... does not name a current Claude model` | 模型 ID 指的是已經退役的 Claude 模型 | 改用現行的模型，例如 `us.anthropic.claude-sonnet-5-5` |
 | `ValidationException: anthropic_version must be bedrock-2023-05-31` | 把 OpenAI body 送到 profile ARN 或 Anthropic 模型 ID | OpenAI body 只送給 `openai.*` 模型 ID；profile ARN 用 Anthropic body |
 | `ThrottlingException` | Claude Code 額度到上限 | 等額度恢復；demo 前別先把額度用完 |
 | `tf-check` 顯示有變更 | Floci 版本跟彩排時不同 | 重建 JAR 後重新彩排，或跳過這一步 |
@@ -540,7 +578,7 @@ Floci、adapter、Claude Code 與 Codex CLI 都跑在同一個容器裡（`compo
 
 ### 9.1 Demo 前一天：建映像檔並登入
 
-一樣需要 1.2 建好的 Floci（`target/quarkus-app`），以及切在 v0.2.2 的 agent-cli-adapters checkout（1.3）；不需要 `ADAPTER_BIN`，主機上也不需要 `claude`、`codex`。Docker Hub 上的 `floci/floci` 都是 native 版，所以 `make docker-build` 會把你建好的 Floci 2.7.0 包成 JVM 映像檔。adapter 的容器指南還是從 PR 分支建 Floci，這一步已經過時，Floci 2.7.0 就有 `cli` backend。
+一樣需要 1.2 建好的 Floci（`target/quarkus-app`），以及切在 v0.5.0 的 agent-cli-adapters checkout（1.3）；不需要 `ADAPTER_BIN`，主機上也不需要 `claude`、`codex`。Docker Hub 上的 `floci/floci` 都是 native 版；`make docker-build` 會把你建好的 Floci 2.7.0 包成 JVM 映像檔，這個 demo 是在 JVM 映像檔上測的。adapter 的容器指南則是直接用 native 版。
 
 ```bash
 cd ~/workspace/me/floci-bedrock-cli-demo

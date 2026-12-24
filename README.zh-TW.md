@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/floci-io/floci"><img src="https://img.shields.io/badge/runs%20on-floci--io%2Ffloci-blue" alt="Runs on Floci"></a>
-  <a href="https://github.com/maxkuo-gc/agent-cli-adapters"><img src="https://img.shields.io/badge/agent--cli--adapters-v0.2.2-555" alt="agent-cli-adapters v0.2.2"></a>
+  <a href="https://github.com/maxkuo-gc/agent-cli-adapters"><img src="https://img.shields.io/badge/agent--cli--adapters-v0.5.0-555" alt="agent-cli-adapters v0.5.0"></a>
   <a href="https://developer.hashicorp.com/terraform"><img src="https://img.shields.io/badge/terraform-%3E%3D%201.6-844FBA?logo=terraform&logoColor=white" alt="Terraform >= 1.6"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-%3E%3D%203.9-3776AB?logo=python&logoColor=white" alt="Python >= 3.9"></a>
   <a href="https://openjdk.org/"><img src="https://img.shields.io/badge/JDK-25-orange" alt="JDK 25"></a>
@@ -64,17 +64,19 @@ make demo
 
 ```text
 [InvokeModel] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
-  -> A clear daytime sky is blue, because the atmosphere scatters short-wavelength blue light more than other colors.
+  -> Blue.
   usage={...}
 [InvokeModelWithResponseStream] arn:aws:bedrock:us-east-1:<account>:application-inference-profile/<id>
-  -> A clear daytime sky is blue.
+  -> Blue.
   events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
 [InvokeModel] us.anthropic.claude-sonnet-5-5
-  -> A clear daytime sky is blue.
+  -> A clear daytime sky is blue, because air molecules scatter short-wavelength blue light more than other colors.
   usage={...}
 [InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
   -> A clear daytime sky is blue.
 ```
+
+回答的模型由 `modelId` 決定：設定檔 ARN 交給 Claude Code 的 claude-sonnet-4-6（設定檔就是從它複製來的），`us.anthropic.claude-sonnet-5-5` 交給 Sonnet 5.5。已經退役的 Claude 模型 ID 會被拒絕。
 
 <a id="use-codex-instead"></a>
 ### 改用 Codex
@@ -87,7 +89,7 @@ make demo CLI=codex
 make demo KEEP_RUNNING=1 CLI=codex      # 或停在穩定狀態，之後再 make demo-finish
 ```
 
-`CLI=codex` 會用 `CLI_ARGS=codex,--model,gpt-6-sol` 啟動 Floci，並把 `PLAIN_MODEL` 換成 `openai.gpt-6-sol`。明確指定 `CLI_ARGS` 或 `PLAIN_MODEL` 時，以指定的為準。`make doctor CLI=codex` 改檢查 `codex` 和它的登入狀態（`codex login status`），不檢查 `claude`。
+`CLI=codex` 會用 `CLI_ARGS=codex,--default-model,gpt-6-sol` 啟動 Floci，並把 `PLAIN_MODEL` 換成 `openai.gpt-6-sol`。`openai.gpt-6-sol` 直接對應到 gpt-6-sol；`--default-model` 則讓不是 Codex 模型的 ID 也交給 gpt-6-sol 回答，例如從 Sonnet 4.6 複製來的設定檔 ARN。少了它，adapter 遇到這類 ID 會回 `ValidationException: ... is not a Codex model`。明確指定 `CLI_ARGS` 或 `PLAIN_MODEL` 時，以指定的為準。`make doctor CLI=codex` 改檢查 `codex` 和它的登入狀態（`codex login status`），不檢查 `claude`。
 
 Floci 依模型 ID 決定 InvokeModel 的 body 格式，`app/invoke.py` 也照同樣規則：`openai.*` 用 OpenAI Chat Completions body，其他用 Anthropic Messages body。Floci 的模型目錄沒有可以複製的 OpenAI 系統推論設定檔，所以 Terraform 的設定檔還是從 Sonnet 4.6 複製。透過它的 ARN 呼叫時，請求和回應都維持 Anthropic Messages 格式，只是回答由 Codex 產生。要強制指定格式，用 `app/invoke.py --body-format anthropic|openai`。
 
@@ -123,10 +125,10 @@ Floci 依模型 ID 決定 InvokeModel 的 body 格式，`app/invoke.py` 也照�
 | 應用程式程式碼相同 | 是 | 是；只改 `endpoint_url` |
 | 沿用 Terraform | 是 | 資源相同；只改 provider 區塊 |
 | 呼叫時套用 IAM 政策 | 是 | 否；Floci 會存角色與政策，但預設不拿來檢查 |
-| 回答品質等同正式環境模型 | 是 | 否；不管 `modelId` 是什麼，都由 Claude Code 的 sonnet 回答 |
-| tools 與 guardrails | 有 | 沒有；要在 SIT 用真的 Bedrock 驗 |
+| 回答品質等同正式環境模型 | 是 | 否；回答的是 Claude Code。`modelId` 決定用哪個 CLI 模型（設定檔 ARN 看它的第一個模型），但不是 Bedrock 上的那個模型 |
+| tools 與 guardrails | 有 | tools 有（用 Claude Code 測過）：模型要求呼叫工具，由你的程式執行。guardrails 沒有，要在 SIT 用真的 Bedrock 驗 |
 
-本機只驗「通不通」。品質、工具迴圈與內容過濾還是要用真的 Bedrock 驗。
+本機只驗「通不通」，工具的來回也驗得到。品質與內容過濾還是要用真的 Bedrock 驗。
 
 <a id="architecture"></a>
 ## 架構
@@ -139,7 +141,7 @@ flowchart TB
         RT["bedrock-runtime<br/>backend=cli"]
         CP["bedrock<br/>control plane<br/>iam, sts, logs"]
     end
-    Adapter["agent-cli-<br/>adapters<br/>v0.2.2"]
+    Adapter["agent-cli-<br/>adapters<br/>v0.5.0"]
     Claude["claude<br/>or codex<br/>(your sign-in)"]
     App -->|"InvokeModel<br/>(or its<br/>stream variant)"| RT
     RT -->|"stdin:<br/>Converse JSON"| Adapter
@@ -201,11 +203,11 @@ export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 
 會產出 `target/quarkus-app/quarkus-run.jar`，把 `FLOCI_JAR` 指到它。
 
-agent-cli-adapters v0.2.2：
+agent-cli-adapters v0.5.0：
 
 ```bash
 git clone https://github.com/maxkuo-gc/agent-cli-adapters.git && cd agent-cli-adapters
-git checkout v0.2.2
+git checkout v0.5.0
 go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 ```
 
@@ -256,7 +258,7 @@ make floci-down
 | `JAVA_HOME` | 未設定時用 `PATH` 上的 `java` | `make doctor`、`make floci-up` | 必須是 JDK 25 |
 | `FLOCI_PORT` | `4566` | Makefile、scripts | 每個 make 指令都要帶；Terraform 與 `make run` 用它組出 endpoint |
 | `CLI` | `claude` | Makefile、`make doctor` | 設成 `codex` 時整個 demo 改用 Codex：`make doctor` 檢查的 CLI、`CLI_ARGS` 與 `PLAIN_MODEL` 都會跟著換。見[改用 Codex](#use-codex-instead) |
-| `CLI_ARGS` | `claude,--model,sonnet`；`CLI=codex` 時是 `codex,--model,gpt-6-sol`。`DOCKER=1` 時另外帶登入資料夾給 adapter：`claude,--claude-config-dir,/app/cli-logins/claude,--model,sonnet` 或 `codex,--codex-home,/app/cli-logins/codex,--model,gpt-6-sol` | `make floci-up`、`make docker-up` | 以 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS` 傳給 Floci；不要拿掉 `--model`（見[已知限制](#known-limitations)） |
+| `CLI_ARGS` | `claude`；`CLI=codex` 時是 `codex,--default-model,gpt-6-sol`。`DOCKER=1` 時另外帶登入資料夾給 adapter：`claude,--claude-config-dir,/app/cli-logins/claude` 或 `codex,--codex-home,/app/cli-logins/codex,--default-model,gpt-6-sol` | `make floci-up`、`make docker-up` | 以 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS` 傳給 Floci。回答的模型由 `modelId` 決定；加上 `--model <名稱>` 的話，所有請求都改由那個模型回答 |
 | `KEEP_RUNNING` | 未設定 | `make demo` | 設成 `1` 時跑完 `run` 就停，Floci 和資源都留著；用 `make demo-finish` 收尾 |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`；`CLI=codex` 時是 `openai.gpt-6-sol` | `make run` | 設定檔 ARN 之後呼叫的一般模型 ID |
 | `PYTHON` | `.venv/bin/python` | `make run` | 執行 `app/invoke.py` 的直譯器 |
@@ -264,7 +266,7 @@ make floci-down
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform 用自己的 `region` 變數，預設也是 `us-east-1` |
 | `DOCKER` | 未設定 | `make demo`、`make demo-finish`、`make doctor` | 設成 `1` 時 Floci 改跑在容器裡，不用 JAR；`docker-*` 指令一律用容器。見[容器](#containers) |
 | `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | 切在 `2.7.0`、已經建好 `target/quarkus-app` 的 Floci checkout |
-| `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters 的 checkout，切在 v0.2.2 |
+| `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters 的 checkout，切在 v0.5.0 |
 | `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Floci JVM 映像檔的 tag |
 | `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`、`make docker-up`、`make doctor` | 容器用的映像檔 tag |
 
@@ -294,9 +296,8 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
 
 這些要等 Floci 修正。
 
-1. **用推論設定檔 ARN 時，Floci 必須帶 `claude,--model,sonnet` 啟動。** Floci 把設定檔 ARN 當成 `modelId` 交給 adapter，adapter v0.2.2 認不出它是 Claude 模型，會回 `ValidationException: Model ID arn:...:application-inference-profile/... is not a Claude model`。`scripts/start-floci.sh` 預設就帶 `--model sonnet`，所以所有請求都用 Claude Code 的 sonnet，不管 modelId 是什麼。`CLI=codex` 時預設帶 `codex,--model,gpt-6-sol`，原因相同。Floci 2.7.0 另外會用 `profileModelIds` 送出設定檔裡的模型 ID（[#11053](https://github.com/floci-io/floci/issues/11053)）；adapter 讀取它的修改在 agent-cli-adapters [#34](https://github.com/maxkuo-gc/agent-cli-adapters/pull/34)，還沒發布。
-2. **推論設定檔先從 Sonnet 4.6 複製。** Floci 的模型目錄還沒有 `us.anthropic.claude-sonnet-5-5`，`data aws_bedrock_inference_profile` 讀它會回 `couldn't find resource`。目錄補上之後，把 `terraform/variables.tf` 的 `source_inference_profile_id` 改成 `us.anthropic.claude-sonnet-5-5` 即可。直接用一般模型 ID 呼叫 `us.anthropic.claude-sonnet-5-5` 今天就能用。
-3. **沒有設定 invocation logging。** Floci 2.6.0 以前，`aws_bedrock_model_invocation_logging_configuration` 會回 `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`，所以這個 repo 只建 log group。Floci 2.7.0 會儲存這個設定，但不會送出 log（[#11054](https://github.com/floci-io/floci/issues/11054)）；這個 repo 還沒有用這個 resource 測過。要加的話，`aws_iam_role.logging` 要另外建一個讓 `bedrock.amazonaws.com` assume 的角色：
+1. **推論設定檔先從 Sonnet 4.6 複製。** Floci 的模型目錄還沒有 `us.anthropic.claude-sonnet-5-5`，`data aws_bedrock_inference_profile` 讀它會回 `couldn't find resource`。目錄補上之後，把 `terraform/variables.tf` 的 `source_inference_profile_id` 改成 `us.anthropic.claude-sonnet-5-5` 即可。直接用一般模型 ID 呼叫 `us.anthropic.claude-sonnet-5-5` 今天就能用。
+2. **沒有設定 invocation logging。** Floci 2.6.0 以前，`aws_bedrock_model_invocation_logging_configuration` 會回 `UnknownOperationException: Unknown operation: PUT /logging/modelinvocations`，所以這個 repo 只建 log group。Floci 2.7.0 會儲存這個設定，但不會送出 log（[#11054](https://github.com/floci-io/floci/issues/11054)）；這個 repo 還沒有用這個 resource 測過。要加的話，`aws_iam_role.logging` 要另外建一個讓 `bedrock.amazonaws.com` assume 的角色：
 
    ```hcl
    resource "aws_bedrock_model_invocation_logging_configuration" "this" {
@@ -310,24 +311,22 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
    }
    ```
 
-4. **帶 tools 或 guardrailConfig 的請求會被 adapter 拒絕**，Claude Code 和 Codex 都一樣。 這部分本機只驗「通不通」，內容過濾與工具迴圈還是在 SIT 用真的 Bedrock 驗。
-5. **回答品質跟正式環境的模型不同。** 回答的是 Claude Code，不是 Bedrock 上的模型，品質評估在 SIT 做。
+3. **guardrail 不會套用。** Floci 2.7.0 推論時不評估 guardrail，帶 guardrailConfig 的請求也會被 adapter 拒絕，Claude Code 和 Codex 都一樣（[#13](https://github.com/libterty/floci-bedrock-cli-demo/issues/13)）。這部分本機只驗「通不通」，內容過濾還是在 SIT 用真的 Bedrock 驗。
+4. **回答品質跟正式環境的模型不同。** 回答的是 Claude Code，不是 Bedrock 上的模型，品質評估在 SIT 做。
 
 <a id="containers"></a>
 ## 容器
 
-`DOCKER=1` 改成把 Floci、adapter、Claude Code 與 Codex CLI 放在同一個容器裡跑，不用 JAR。這時主機需要 Docker 與 Compose v2、Terraform、Python 與虛擬環境；demo 當下不需要 JDK，`PATH` 上也不需要 `claude` 或 `codex`。實測環境：OrbStack（arm64）、Floci main `6c2ff3f6d`、agent-cli-adapters v0.2.2、Claude Code 2.1.337、Codex CLI 0.170.0。
+`DOCKER=1` 改成把 Floci、adapter、Claude Code 與 Codex CLI 放在同一個容器裡跑，不用 JAR。這時主機需要 Docker 與 Compose v2、Terraform、Python 與虛擬環境；demo 當下不需要 JDK，`PATH` 上也不需要 `claude` 或 `codex`。實測環境：OrbStack（arm64）、Floci 2.7.0、agent-cli-adapters v0.5.0、Claude Code 2.1.337、Codex CLI 0.170.0。
 
 映像檔分兩步建，`make docker-build` 一次做完：
 
-1. **Floci 的 JVM 映像檔**：從你切在 `2.7.0` 的 Floci checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。Docker Hub 上的 `floci/floci` 都是 native 版，adapter 的 `docker/Dockerfile` 要的是 Floci 的 JVM 映像檔，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
-2. **adapter 映像檔**：從 agent-cli-adapters checkout（`ADAPTER_SRC`，v0.2.2）用它的 `docker/Dockerfile` 建，tag 是 `floci-cli:local`（約 2.27 GB，壓縮後 701 MB），在 Floci 映像檔上加 adapter、Claude Code 與 Codex CLI。
-
-adapter 的容器指南（`docs/guide/guide-container.md` 第 1 步）還是從 PR 分支 `45085fa94` 建 Floci，這一步已經過時：Floci 2.7.0 就有 `cli` backend。
+1. **Floci 的 JVM 映像檔**：從你切在 `2.7.0` 的 Floci checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。adapter 的容器指南預設用 Docker Hub 上的 native 版 `floci/floci:2.7.0`，這個 demo 只在 JVM 映像檔上測過，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
+2. **adapter 映像檔**：從 agent-cli-adapters checkout（`ADAPTER_SRC`，v0.5.0）用它的 `docker/Dockerfile` 建，tag 是 `floci-cli:local`（約 2.26 GB），在 Floci 映像檔上加 adapter、Claude Code 與 Codex CLI。
 
 ```bash
 export FLOCI_SRC=~/workspace/tools/floci-main            # 切在 2.7.0 的 Floci，已經用 ./mvnw package 建好
-export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # 切在 v0.2.2
+export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # 切在 v0.5.0
 make docker-build              # 第一次要幾分鐘，之後用快取
 make docker-up                 # 容器 floci-bedrock-demo，只綁 127.0.0.1:4566
 make docker-login              # 在容器裡登入 Claude Code，一次就好

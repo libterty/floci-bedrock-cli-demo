@@ -69,7 +69,7 @@ body:
     description: Floci commit (`git -C <floci checkout> rev-parse --short HEAD`), agent-cli-adapters version, `claude --version` or `codex --version`, Terraform, AWS CLI, OS.
     placeholder: |
       Floci: <commit>
-      agent-cli-adapters: v0.2.2
+      agent-cli-adapters: v0.5.0
       Claude Code: <version>
       Terraform: <version>
       AWS CLI: <version>

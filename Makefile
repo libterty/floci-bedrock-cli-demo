@@ -23,12 +23,12 @@ endif
 # CLI=codex：改由 Codex 回答。CLI_ARGS 與 PLAIN_MODEL 跟著 CLI 換預設值，明確指定時以指定的為準。
 CLI        ?= claude
 ifeq ($(CLI),claude)
-CLI_ARGS    ?= claude$(CLAUDE_HOME_ARG),--model,sonnet
+CLI_ARGS    ?= claude$(CLAUDE_HOME_ARG)
 CLI_LOGIN   := claude auth login
 CLI_STATUS  := claude auth status
 PLAIN_MODEL ?= us.anthropic.claude-sonnet-5-5
 else ifeq ($(CLI),codex)
-CLI_ARGS    ?= codex$(CODEX_HOME_ARG),--model,gpt-6-sol
+CLI_ARGS    ?= codex$(CODEX_HOME_ARG),--default-model,gpt-6-sol
 CLI_LOGIN   := codex login --device-auth
 CLI_STATUS  := codex login status
 PLAIN_MODEL ?= openai.gpt-6-sol
@@ -127,7 +127,7 @@ ifeq ($(KEEP_RUNNING),1)
 	@echo "  1. 讓 AWS CLI 指向 Floci：eval \"\$$(make -s aws-env FLOCI_PORT=$(FLOCI_PORT))\""
 	@$(MAKE) -s --no-print-directory aws-env | sed 's/^/       /'
 	@echo "  2. 應用程式推論設定檔 ARN：$$($(TF) output -raw inference_profile_arn)"
-	@echo "  3. 照 demo-runbook.md 第 4 節示範 AWS CLI 指令$(if $(filter codex,$(CLI)),（Codex 用 4.7 節的指令）)"
+	@echo "  3. 照 demo-runbook.md 第 4 節示範 AWS CLI 指令$(if $(filter codex,$(CLI)),（Codex 用 4.8 節的指令）)"
 	@echo "  4. 示範完跑 make demo-finish FLOCI_PORT=$(FLOCI_PORT)$(if $(filter 1,$(DOCKER)), DOCKER=1)，完成剩下的 tf-destroy、$(FLOCI_STOP)"
 endif
 
