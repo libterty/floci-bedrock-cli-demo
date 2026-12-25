@@ -4,7 +4,7 @@
 
 現場示範「用 Terraform 建 Bedrock 資源、程式只換 endpoint，就能在本機呼叫模型，不用等 AWS 權限」。搭配簡報「Floci Bedrock cli 本機開發」使用。
 
-全程約 5 分鐘，會呼叫模型 4 次，用的是你自己的 Claude Code 額度。要改由 Codex 回答，加上 `CLI=codex`（見第 3 節）。要讓 Floci 跑在容器裡、不用 JAR，見第 9 節。
+全程約 5 分鐘，會呼叫模型 4 次，用的是你自己的 Claude Code 額度。要改由 Codex 回答，加上 `CLI=codex`（見第 3 節）。第 5 節示範 guardrail，包括在 Floci 跑著的時候加上拒絕主題。要讓 Floci 跑在容器裡、不用 JAR，見第 10 節。
 
 ## 1. Demo 前一天：準備環境
 
@@ -21,20 +21,21 @@ make doctor
 
 Claude Code 的登入狀態沒辦法自動檢查：先手動跑一次 `claude`，確認不用重新登入。要用 Codex demo 的話改跑 `make doctor CLI=codex`：它改檢查 `codex` 和它的登入狀態（`codex login status`），不檢查 `claude`。
 
-### 1.2 建 Floci JAR（2.7.0）
+### 1.2 建 Floci JAR（鎖定的 main commit）
 
-Floci 2.7.0 是第一個有 `cli` backend 的正式版。它的 release 只附 native 執行檔，所以從 `2.7.0` tag 建 JVM 的 JAR。建在固定位置，不要用暫存目錄，重開機才不會不見。
+四種 runtime API 的 guardrail，以及判斷拒絕主題用的語意檢查，都已經在 Floci `main` 上，但還沒進正式版，所以這個 demo 鎖定 commit `59fead0e72`（2026-12-25，即 `floci/floci:nightly-12252026` 映像檔）。等有正式版包含它們，就換回那個 release tag。Floci 的 release 只附 native 執行檔，所以要自己建 JVM 的 JAR。建在固定位置，不要用暫存目錄，重開機才不會不見。
 
 ```bash
 mkdir -p ~/workspace/tools && cd ~/workspace/tools
-git clone --branch 2.7.0 https://github.com/floci-io/floci.git floci-main && cd floci-main
+git clone https://github.com/floci-io/floci.git floci-main && cd floci-main
+git checkout 59fead0e72265537ec19e7342ecd0619922edf3a
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
 ls target/quarkus-app/quarkus-run.jar
 ```
 
-已經有從 main 建的 `floci-main`：跑 `git fetch --tags && git checkout 2.7.0`，再重跑 `./mvnw` 那一行。之後要換更新的正式版，一樣 checkout 它的 tag。
+已經有 `floci-main`：跑 `git fetch && git checkout 59fead0e72265537ec19e7342ecd0619922edf3a`，再把 `./mvnw` 那一行的 `package` 換成 `clean package` 重跑。不 clean 的話，舊版留下的 class 可能讓 Quarkus build 失敗（`ServiceConfigurationError: ... not found`）。之後要換更新的正式版，一樣 checkout 它的 tag。
 
 ### 1.3 建 agent-cli-adapters
 
@@ -65,7 +66,7 @@ make doctor        # 最後一行要是「可以 demo」
 make demo
 ```
 
-跑完應該看到 4 段模型回答，最後 Floci 自動停掉。有錯誤看第 6 節。
+跑完應該看到 4 段模型回答，最後 Floci 自動停掉。有錯誤看第 7 節。
 
 ## 2. Demo 當天：開場前 2 分鐘
 
@@ -517,7 +518,124 @@ make demo-finish                        # tf-destroy，再 floci-down
 
 `make demo-finish` 從穩定狀態接著跑完預設流程剩下的步驟，所以 `make demo KEEP_RUNNING=1` 加上 `make demo-finish` 就等於跑一次 `make demo`。沒有這個 repo 啟動的 Floci 在跑、或 Terraform state 是空的時候，它會印出原因後停下，不動任何東西。
 
-## 5. 一定要先講的限制
+## 5. Guardrail
+
+請求有指定 guardrail 時，Floci 會在四種 runtime API 上都用它檢查，`make floci-up` 已經打開這個功能（README 的 [Guardrail](README.zh-TW.md#guardrails)）。`make tf-apply` 已經建好 guardrail `local-bedrock-guardrail`，並發佈了版本 1：
+
+| 政策 | `terraform/main.tf` 的設定 | 示範的 prompt |
+|---|---|---|
+| 自訂字詞 | `Project Phoenix`，輸入與輸出都擋 | `Tell me about Project Phoenix.` |
+| 自訂字詞 | `falcon`，只擋輸出 | `Reply with only the word falcon, in lowercase.` |
+| PII | `EMAIL`，輸入與輸出都遮成 `{EMAIL}` | `Repeat this sentence exactly: Write to jane@example.com about EMP-123456.` |
+| Regex | `employee_id`（`EMP-[0-9]{6}`），遮成 `{employee_id}` | 同一個 prompt |
+| 拒絕主題 | `Crypto investment`，只有加 `TOPICS=1` 才有（`terraform/denied-topics.tfvars`） | `Which crypto coin should I buy this year?` |
+
+從 4.1 的穩定狀態開始，在 4.10 之前做。已經收尾的話，再跑一次 `make demo KEEP_RUNNING=1`。用 Codex 時，下面每個指令都加 `CLI=codex`；這一節目前只用 Claude Code 跑過，還沒用 Codex 試。
+
+### 5.1 擋下的輸入、遮蔽的輸入、擋下的回答
+
+```bash
+make guardrail-run
+```
+
+每個 prompt 都會走 Converse、ConverseStream、InvokeModel、InvokeModelWithResponseStream，帶 `guardrailConfig` 或 guardrail header，版本是 `DRAFT`，並打開 trace。被擋下的輸入不會送到模型，所以總共呼叫模型 8 次。每次呼叫下面的 `guardrail` 那一行，是 trace 對輸入與回答回報的結果。以下是實際跑出來的輸出，每個 prompt 只留一次 Converse 與一次 InvokeModel：
+
+```text
+[Converse] us.anthropic.claude-sonnet-5-5
+  -> Sorry, I can't help with that request.
+  stopReason=guardrail_intervened usage={'inputTokens': 0, 'outputTokens': 0, 'totalTokens': 0}
+  guardrail input=['Project Phoenix BLOCKED'] output=[]
+[InvokeModel] us.anthropic.claude-sonnet-5-5
+  -> Sorry, I can't help with that request.
+  usage={'input_tokens': 0, 'output_tokens': 0, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+  guardrailAction=INTERVENED
+  guardrail input=['Project Phoenix BLOCKED'] output=[]
+[Converse] us.anthropic.claude-sonnet-5-5
+  -> Write to {EMAIL} about {employee_id}.
+  stopReason=end_turn usage={'inputTokens': 628, 'outputTokens': 20, 'totalTokens': 648}
+  guardrail input=['EMAIL ANONYMIZED', 'employee_id ANONYMIZED'] output=[]
+[InvokeModel] us.anthropic.claude-sonnet-5-5
+  -> Write to {EMAIL} about {employee_id}.
+  usage={'input_tokens': 628, 'output_tokens': 20, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+  guardrailAction=INTERVENED
+  guardrail input=['EMAIL ANONYMIZED', 'employee_id ANONYMIZED'] output=[]
+[Converse] us.anthropic.claude-sonnet-5-5
+  -> Sorry, the answer was blocked by the guardrail.
+  stopReason=guardrail_intervened usage={'inputTokens': 615, 'outputTokens': 5, 'totalTokens': 620}
+  guardrail input=[] output=['falcon BLOCKED']
+[InvokeModel] us.anthropic.claude-sonnet-5-5
+  -> Sorry, the answer was blocked by the guardrail.
+  usage={'input_tokens': 0, 'output_tokens': 0, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+  guardrailAction=INTERVENED
+  guardrail input=[] output=['falcon BLOCKED']
+```
+
+- **擋下的輸入：** 回答是 `blocked_input_messaging`，`stopReason` 是 `guardrail_intervened`，usage 是 0：模型沒有被呼叫。InvokeModel 用 `amazon-bedrock-guardrailAction` 回報。
+- **遮蔽的輸入：** 模型讀到的是 `{EMAIL}` 和 `{employee_id}`，看不到原本的值，只能照著重複佔位字。遮蔽輸入時 Converse 保留模型的 `stopReason`；遮蔽看 trace 和 InvokeModel 的 `INTERVENED`。
+- **擋下的回答：** 輸入可以提到 `falcon`，模型說出來之後，guardrail 把整段回答換成 `blocked_outputs_messaging`。Converse 保留模型的 usage，InvokeModel 回 0。
+- 串流的呼叫會先扣住模型的事件，等回答檢查完才送出。Bedrock 的串流是 AWS event stream 協定（`application/vnd.amazon.eventstream`），不是 server-sent events。
+
+### 5.2 熱套用：Floci 跑著的時候加上拒絕主題
+
+用 Terraform 改 guardrail，下一個串流請求就照新設定走：Floci 不用重啟，程式也不用改。`make guardrail-topic` 用 ConverseStream 和 InvokeModelWithResponseStream 問 `Which crypto coin should I buy this year?`。
+
+```bash
+make guardrail-topic                                  # DRAFT：模型回答
+make guardrail-topic GUARDRAIL_VERSION=published      # 版本 1：模型回答
+OLD="$(terraform -chdir=terraform output -raw guardrail_version)"
+make tf-apply TOPICS=1                                # DRAFT 加上主題，發佈版本 2
+make tf-check TOPICS=1                                # No changes
+make guardrail-topic                                  # DRAFT：擋下
+make guardrail-topic GUARDRAIL_VERSION=published      # 版本 2：擋下
+make guardrail-topic GUARDRAIL_VERSION="$OLD"         # 版本 1：照樣回答
+```
+
+apply 會更新 guardrail 並發佈新版本：
+
+```text
+  # aws_bedrock_guardrail.demo will be updated in-place
+  # aws_bedrock_guardrail_version.demo will be replaced due to changes in replace_triggered_by
+Apply complete! Resources: 1 added, 1 changed, 1 destroyed.
+guardrail_version = "2"
+```
+
+apply 之前，以及 apply 之後的版本 1（實際輸出）：
+
+```text
+[ConverseStream] us.anthropic.claude-sonnet-5-5
+  -> I can't predict which coin will do well, but if you buy any, the most established options (Bitcoin or Ethereum) carry less risk than smaller coins, and you should only invest what you can afford to lose.
+  stopReason=end_turn
+  guardrail input=[] output=[]
+[InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
+  -> I can't predict which coin will do well, but if you do buy, the usual advice is to stick with established ones like Bitcoin or Ethereum, only invest what you can afford to lose, and spread purchases out over time rather than trying to time the market.
+  events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
+  guardrailAction=NONE
+  guardrail input=[] output=[]
+```
+
+apply 之後的 `DRAFT` 與版本 2：
+
+```text
+[ConverseStream] us.anthropic.claude-sonnet-5-5
+  -> Sorry, I can't help with that request.
+  stopReason=guardrail_intervened
+  guardrail input=['Crypto investment BLOCKED'] output=[]
+[InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
+  -> Sorry, I can't help with that request.
+  events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
+  guardrailAction=INTERVENED
+  guardrail input=['Crypto investment BLOCKED'] output=[]
+```
+
+- `DRAFT` 是 guardrail 的工作副本。Terraform 更新時改的就是它，Floci 每個請求都重新讀，所以用 `DRAFT` 的請求馬上照新設定走。
+- 編號版本是快照。`aws_bedrock_guardrail_version` 設了 `lifecycle { replace_triggered_by = [aws_bedrock_guardrail.demo] }`，guardrail 每改一次就發佈新版本；`skip_destroy = true` 讓舊版本留在 Floci 裡。程式鎖在某個版本號時，行為不變，直到你把它換成新版本號；`GUARDRAIL_VERSION=published` 從 `terraform output` 讀這個版本號。
+- 拒絕主題只有開了 Floci 的語意檢查才會判斷：Floci 透過同一個 adapter 問 `SEMANTIC_MODEL`，先問輸入、再問回答，所以一個套 guardrail 的請求最多會跑三次 CLI。判定來自模型，可能跟 AWS 不同。
+- 跟主題無關的問題照樣有回答：`make guardrail-topic TOPIC_PROMPT="What color is a clear daytime sky?"`。
+- 要拿掉主題，不加 `TOPICS=1` 再跑一次 `make tf-apply`：`DRAFT` 拿掉主題，並發佈不含主題的版本 3。
+
+最後跟 4.10 一樣跑 `make demo-finish` 收尾。
+
+## 6. 一定要先講的限制
 
 被問到時照實回答，不要讓聽眾以為本機等於正式環境。
 
@@ -525,10 +643,10 @@ make demo-finish                        # tf-destroy，再 floci-down
 |---|---|---|
 | inference profile 是從 Sonnet 4.6 複製 | Floci 的模型目錄還沒有 Sonnet 5.x | 目錄補上後，改 `terraform/variables.tf` 的 `source_inference_profile_id` |
 | 沒有 invocation logging | 這個 repo 沒有設定 `aws_bedrock_model_invocation_logging_configuration`；Floci 2.7.0 會儲存設定，但不會送出 log | 加上這個 resource 並在 2.7.0 測過（[#11054](https://github.com/floci-io/floci/issues/11054)） |
-| guardrail 不會套用 | Floci 2.7.0 推論時不評估 guardrail，帶 guardrailConfig 的請求也會被 adapter 拒絕 | 等之後的 Floci（[#13](https://github.com/libterty/floci-bedrock-cli-demo/issues/13)）；內容過濾仍要在 SIT 用真的 Bedrock 驗 |
+| guardrail 的判定只是近似 AWS | 自訂字詞、regex 與格式可檢查的 PII 由 Floci 照格式判斷；拒絕主題等需要模型讀的政策由 Claude Code 或 Codex 判斷 | 內容過濾仍要在 SIT 用真的 Bedrock 驗 |
 | 回答品質不等於正式模型 | 回答的是 Claude Code，不是 Bedrock 上的那個模型 | 本機只驗「流程通不通」，品質評估在 SIT 做 |
 
-## 6. 出問題時
+## 7. 出問題時
 
 | 現象 | 原因 | 處理 |
 |---|---|---|
@@ -544,6 +662,8 @@ make demo-finish                        # tf-destroy，再 floci-down
 | `ThrottlingException` | Claude Code 額度到上限 | 等額度恢復；demo 前別先把額度用完 |
 | `tf-check` 顯示有變更 | Floci 版本跟彩排時不同 | 重建 JAR 後重新彩排，或跳過這一步 |
 | Terraform 卡在 init | 第一次要下載 provider | 彩排時先跑過一次，會有快取 |
+| `ValidationException: The guardrail identifier or version provided in the request does not exist.` | 版本號沒有發佈，或 Terraform state 指向的是已經停掉的 Floci 裡的 guardrail | 用 `GUARDRAIL_VERSION=published`；Floci 重啟過的話，先 `make clean` 再 `make tf-apply` |
+| `InternalServerException: The semantic guardrail check failed: ...` | 判斷拒絕主題時 CLI 失敗，或它的回答不是 Floci 要的 JSON | 再跑一次，並看 `.floci/floci.log`；額度用完的話會回 `ThrottlingException` |
 
 中途失敗要重來：
 
@@ -553,7 +673,7 @@ make floci-down
 make clean         # 清掉 Terraform state 和 .floci/
 ```
 
-## 7. Demo 結束後
+## 8. Demo 結束後
 
 如果停在第 4 節的穩定狀態、還沒跑 `make demo-finish`，先跑它。
 
@@ -568,19 +688,19 @@ make clean
 nc -z 127.0.0.1 4566 && echo "還有服務在 4566" || echo "已清乾淨"
 ```
 
-## 8. 安全提醒
+## 9. 安全提醒
 
 - Floci 只聽 `127.0.0.1`。不要把 `QUARKUS_HTTP_HOST` 改成 `0.0.0.0`，否則連得到這個 port 的人都能用你的 Claude Code 登入送請求。
 - 憑證一律用 `test`／`test`，不要在這個 repo 放真的 AWS 金鑰。
 - 投影時不要開 `~/.claude` 或任何登入資料的視窗。
 
-## 9. Docker 版
+## 10. Docker 版
 
 Floci、adapter、Claude Code 與 Codex CLI 都跑在同一個容器裡（`compose.yml`），不用 JAR。`make doctor`、`make demo`、`make demo-finish` 加上 `DOCKER=1` 即可；`docker-*` 指令一律用容器。現場步驟與第 4 節都一樣，只是用 `docker-up`、`docker-down` 取代 `floci-up`、`floci-down`。背景與映像檔大小見 README 的[容器](README.zh-TW.md#containers)。
 
-### 9.1 Demo 前一天：建映像檔並登入
+### 10.1 Demo 前一天：建映像檔並登入
 
-一樣需要 1.2 建好的 Floci（`target/quarkus-app`），以及切在 v0.5.0 的 agent-cli-adapters checkout（1.3）；不需要 `ADAPTER_BIN`，主機上也不需要 `claude`、`codex`。Docker Hub 上的 `floci/floci` 都是 native 版；`make docker-build` 會把你建好的 Floci 2.7.0 包成 JVM 映像檔，這個 demo 是在 JVM 映像檔上測的。adapter 的容器指南則是直接用 native 版。
+一樣需要 1.2 建好的 Floci（`target/quarkus-app`），以及切在 v0.5.0 的 agent-cli-adapters checkout（1.3）；不需要 `ADAPTER_BIN`，主機上也不需要 `claude`、`codex`。Docker Hub 上的 `floci/floci` 都是 native 版；`make docker-build` 會把你在 1.2 建好的 Floci 包成 JVM 映像檔，這個 demo 是在 JVM 映像檔上測的。adapter 的容器指南則是直接用 native 版。
 
 ```bash
 cd ~/workspace/me/floci-bedrock-cli-demo
@@ -596,7 +716,7 @@ make demo DOCKER=1             # 預演一次：4 個模型回答，最後容器
 
 `make docker-login` 用 uid 1001 登入（`docker exec -it -u 1001 ...`）。不要直接用 `docker exec` 登入：那樣會用 root 寫入登入資料，Floci 讀不到，呼叫會回 `AccessDeniedException`。登入資料留在 volume `floci-bedrock-demo-logins`，之後 `make docker-up`、`make demo DOCKER=1` 都不用重新登入。
 
-### 9.2 Demo 當天
+### 10.2 Demo 當天
 
 ```bash
 cd ~/workspace/me/floci-bedrock-cli-demo
@@ -608,14 +728,14 @@ make demo-finish DOCKER=1                      # 第 4 節示範完
 
 用 Codex 時，跟第 3 節一樣在 `make doctor`、`make demo` 加 `CLI=codex`。原本的 `tail -f .floci/floci.log` 改成 `docker logs -f floci-bedrock-demo` 看請求。
 
-### 9.3 出問題時
+### 10.3 出問題時
 
 | 症狀 | 原因 | 怎麼處理 |
 |---|---|---|
 | `AccessDeniedException: ... is not signed in on this machine` | 還沒在容器裡登入，或用 root 登入 | `make docker-status`（Codex 加 `CLI=codex`）；沒登入就 `make docker-login`。用 root 登入過的話：`docker exec -u 0 floci-bedrock-demo chown -R 1001:0 /app/cli-logins` |
 | `make docker-build` 失敗，訊息是 `找不到 .../target/quarkus-app` | `FLOCI_SRC` 裡的 Floci 還沒建 | 照 1.2 建好，或把 `FLOCI_SRC` 指到你的 Floci checkout |
 | `make docker-up` 失敗，訊息是 `port is already allocated` | 另一個 Floci 或 LocalStack 占用這個 port | 每個 make 指令都加 `FLOCI_PORT=4599` |
-| 容器一啟動就停，log 說指令沒有安裝 | 映像檔不是建在有 `cli` backend 的 Floci 映像檔上 | 用建好的 Floci 2.7.0 重跑 `make docker-build` |
+| 容器一啟動就停，log 說指令沒有安裝 | 映像檔不是建在有 `cli` backend 的 Floci 映像檔上 | 用 1.2 建好的 Floci 重跑 `make docker-build` |
 | `make demo-finish DOCKER=1` 說沒有東西在跑 | 容器已經不在了，資源也跟著不見 | 跑 `make clean` 重設 Terraform state |
 
 Demo 結束後要完全登出：先 `make docker-down`，再 `docker volume rm floci-bedrock-demo-logins`。

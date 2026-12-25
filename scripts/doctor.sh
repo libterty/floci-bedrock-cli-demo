@@ -127,6 +127,19 @@ if [ "$DOCKER" != 1 ]; then
     bad "FLOCI_JAR 沒有設定" "export FLOCI_JAR=~/workspace/tools/floci-main/target/quarkus-app/quarkus-run.jar"
   elif [ -f "$FLOCI_JAR" ]; then
     ok "FLOCI_JAR $FLOCI_JAR"
+    # 舊版（例如 2.7.0）沒有 guardrail 的語意檢查，第 5 節會什麼都不擋。JAR 檔名不會跟著版本變，所以看類別。
+    if command -v unzip >/dev/null 2>&1; then
+      # 先存成變數再比對：pipefail 下 grep -q 提早結束會讓 unzip 收到 SIGPIPE，整條 pipeline 變成失敗。
+      # 一次只給 unzip 一個 JAR：多給的會被當成要列的成員名稱。
+      jar_classes=""
+      for app_jar in "$(dirname "$FLOCI_JAR")"/app/*.jar; do
+        jar_classes+="$(unzip -l "$app_jar" 2>/dev/null || true)"
+      done
+      case "$jar_classes" in
+        *bedrockruntime/GuardrailSemanticChecks.class*) ;;
+        *) bad "FLOCI_JAR 沒有 guardrail 語意檢查，是 pin 的 commit 之前的版本" "照 demo-runbook.md 1.2 從 pin 的 commit 重建（要 clean package）" ;;
+      esac
+    fi
   else
     bad "FLOCI_JAR 不存在：$FLOCI_JAR" "照 demo-runbook.md 1.2 從 main 建 Floci"
   fi

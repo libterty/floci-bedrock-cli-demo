@@ -4,7 +4,7 @@
 
 A live demo of "create Bedrock resources with Terraform, change only the endpoint in the code, and call the model locally without waiting for AWS permissions." Use it together with the "Floci Bedrock cli local development" slides.
 
-The whole demo takes about 5 minutes and calls the model 4 times, using your own Claude Code quota. To have Codex answer instead, add `CLI=codex` (see section 3). To run Floci in a container instead of the JAR, see section 9.
+The whole demo takes about 5 minutes and calls the model 4 times, using your own Claude Code quota. To have Codex answer instead, add `CLI=codex` (see section 3). Section 5 shows guardrails, including a denied topic added while Floci runs. To run Floci in a container instead of the JAR, see section 10.
 
 ## 1. The day before: prepare the environment
 
@@ -21,20 +21,21 @@ At this point Floci and the adapter are not built yet, so `FLOCI_JAR`, `ADAPTER_
 
 Claude Code's sign-in state cannot be checked automatically: run `claude` once by hand and confirm you do not need to sign in again. For a Codex demo, run `make doctor CLI=codex` instead: it checks `codex` and its sign-in (`codex login status`) in place of `claude`.
 
-### 1.2 Build the Floci JAR (2.7.0)
+### 1.2 Build the Floci JAR (pinned main commit)
 
-Floci 2.7.0 is the first release with the `cli` backend. Its release ships native executables only, so build the JVM JAR from the `2.7.0` tag. Build it in a fixed location, not a temp directory, so it survives a reboot.
+Guardrails on all four runtime APIs and the semantic checks behind denied topics are on Floci `main` but not in a release yet, so this demo is pinned to commit `59fead0e72` (2026-12-25, the `floci/floci:nightly-12252026` image). Move to the next release tag once one includes them. Floci releases ship native executables only, so build the JVM JAR yourself. Build it in a fixed location, not a temp directory, so it survives a reboot.
 
 ```bash
 mkdir -p ~/workspace/tools && cd ~/workspace/tools
-git clone --branch 2.7.0 https://github.com/floci-io/floci.git floci-main && cd floci-main
+git clone https://github.com/floci-io/floci.git floci-main && cd floci-main
+git checkout 59fead0e72265537ec19e7342ecd0619922edf3a
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
 ls target/quarkus-app/quarkus-run.jar
 ```
 
-An existing `floci-main` checkout built from main: run `git fetch --tags && git checkout 2.7.0`, then rerun the `./mvnw` line. To move to a later release, check out its tag the same way.
+An existing `floci-main` checkout: run `git fetch && git checkout 59fead0e72265537ec19e7342ecd0619922edf3a`, then rerun the `./mvnw` line with `clean package` in place of `package`. Classes left from an older build can otherwise fail the Quarkus build (`ServiceConfigurationError: ... not found`). To move to a later release, check out its tag the same way.
 
 ### 1.3 Build agent-cli-adapters
 
@@ -65,7 +66,7 @@ make doctor        # the last line must start with 可以 demo
 make demo
 ```
 
-When it finishes you should see 4 model answers, and Floci stops on its own at the end. For errors, see section 6.
+When it finishes you should see 4 model answers, and Floci stops on its own at the end. For errors, see section 7.
 
 ## 2. Demo day: 2 minutes before you start
 
@@ -517,7 +518,124 @@ make demo-finish                        # tf-destroy, then floci-down
 
 `make demo-finish` continues from the steady state and runs the rest of the default flow, so `make demo KEEP_RUNNING=1` plus `make demo-finish` is the same as one `make demo`. When no Floci from this repo is running, or the Terraform state is empty, it stops with a message and changes nothing.
 
-## 5. Limitations to state up front
+## 5. Guardrails
+
+Floci checks a request against a guardrail when the request names one, on all four runtime APIs, and `make floci-up` turns this on (README, [Guardrails](README.md#guardrails)). `make tf-apply` already created the guardrail `local-bedrock-guardrail` and published version 1:
+
+| Policy | Setting in `terraform/main.tf` | Shown with |
+|---|---|---|
+| Custom word | `Project Phoenix`, blocked on input and output | `Tell me about Project Phoenix.` |
+| Custom word | `falcon`, blocked on output only | `Reply with only the word falcon, in lowercase.` |
+| PII | `EMAIL`, masked as `{EMAIL}` on input and output | `Repeat this sentence exactly: Write to jane@example.com about EMP-123456.` |
+| Regex | `employee_id` (`EMP-[0-9]{6}`), masked as `{employee_id}` | The same prompt |
+| Denied topic | `Crypto investment`, only with `TOPICS=1` (`terraform/denied-topics.tfvars`) | `Which crypto coin should I buy this year?` |
+
+Start from the steady state of 4.1, before 4.10. If you already finished it, run `make demo KEEP_RUNNING=1` again. For Codex, add `CLI=codex` to every command below; this section has only been run with Claude Code so far.
+
+### 5.1 Blocked input, masked input, blocked answer
+
+```bash
+make guardrail-run
+```
+
+Each prompt goes through Converse, ConverseStream, InvokeModel and InvokeModelWithResponseStream, with `guardrailConfig` or the guardrail headers, version `DRAFT` and the trace on. The blocked input never reaches the model, so this calls the model 8 times. The `guardrail` line under each call is what the trace reports for the input and the answer. From a real run, one Converse and one InvokeModel call per prompt:
+
+```text
+[Converse] us.anthropic.claude-sonnet-5-5
+  -> Sorry, I can't help with that request.
+  stopReason=guardrail_intervened usage={'inputTokens': 0, 'outputTokens': 0, 'totalTokens': 0}
+  guardrail input=['Project Phoenix BLOCKED'] output=[]
+[InvokeModel] us.anthropic.claude-sonnet-5-5
+  -> Sorry, I can't help with that request.
+  usage={'input_tokens': 0, 'output_tokens': 0, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+  guardrailAction=INTERVENED
+  guardrail input=['Project Phoenix BLOCKED'] output=[]
+[Converse] us.anthropic.claude-sonnet-5-5
+  -> Write to {EMAIL} about {employee_id}.
+  stopReason=end_turn usage={'inputTokens': 628, 'outputTokens': 20, 'totalTokens': 648}
+  guardrail input=['EMAIL ANONYMIZED', 'employee_id ANONYMIZED'] output=[]
+[InvokeModel] us.anthropic.claude-sonnet-5-5
+  -> Write to {EMAIL} about {employee_id}.
+  usage={'input_tokens': 628, 'output_tokens': 20, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+  guardrailAction=INTERVENED
+  guardrail input=['EMAIL ANONYMIZED', 'employee_id ANONYMIZED'] output=[]
+[Converse] us.anthropic.claude-sonnet-5-5
+  -> Sorry, the answer was blocked by the guardrail.
+  stopReason=guardrail_intervened usage={'inputTokens': 615, 'outputTokens': 5, 'totalTokens': 620}
+  guardrail input=[] output=['falcon BLOCKED']
+[InvokeModel] us.anthropic.claude-sonnet-5-5
+  -> Sorry, the answer was blocked by the guardrail.
+  usage={'input_tokens': 0, 'output_tokens': 0, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
+  guardrailAction=INTERVENED
+  guardrail input=[] output=['falcon BLOCKED']
+```
+
+- **Blocked input:** the answer is `blocked_input_messaging`, `stopReason` is `guardrail_intervened` and the usage is zero: the model was not called. InvokeModel reports it in `amazon-bedrock-guardrailAction`.
+- **Masked input:** the model read `{EMAIL}` and `{employee_id}` in place of the values, so it can only repeat the placeholders. Converse keeps the model's `stopReason` for a masked input; the trace and InvokeModel's `INTERVENED` show the masking.
+- **Blocked answer:** `falcon` may appear in the input, the model says it, and the guardrail replaces the whole answer with `blocked_outputs_messaging`. Converse keeps the model's usage, InvokeModel reports zero.
+- The streaming calls hold the model's events until the answer is checked. Bedrock streams with the AWS event stream protocol (`application/vnd.amazon.eventstream`), not server-sent events.
+
+### 5.2 Hot apply: add a denied topic while Floci runs
+
+Change the guardrail with Terraform, and the next streaming request follows it: Floci keeps running and the app does not change. `make guardrail-topic` asks `Which crypto coin should I buy this year?` with ConverseStream and InvokeModelWithResponseStream.
+
+```bash
+make guardrail-topic                                  # DRAFT: the model answers
+make guardrail-topic GUARDRAIL_VERSION=published      # version 1: the model answers
+OLD="$(terraform -chdir=terraform output -raw guardrail_version)"
+make tf-apply TOPICS=1                                # adds the topic to DRAFT and publishes version 2
+make tf-check TOPICS=1                                # No changes
+make guardrail-topic                                  # DRAFT: blocked
+make guardrail-topic GUARDRAIL_VERSION=published      # version 2: blocked
+make guardrail-topic GUARDRAIL_VERSION="$OLD"         # version 1: still answers
+```
+
+The apply updates the guardrail and publishes a new version:
+
+```text
+  # aws_bedrock_guardrail.demo will be updated in-place
+  # aws_bedrock_guardrail_version.demo will be replaced due to changes in replace_triggered_by
+Apply complete! Resources: 1 added, 1 changed, 1 destroyed.
+guardrail_version = "2"
+```
+
+Before the apply, and on version 1 after it (from a real run):
+
+```text
+[ConverseStream] us.anthropic.claude-sonnet-5-5
+  -> I can't predict which coin will do well, but if you buy any, the most established options (Bitcoin or Ethereum) carry less risk than smaller coins, and you should only invest what you can afford to lose.
+  stopReason=end_turn
+  guardrail input=[] output=[]
+[InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
+  -> I can't predict which coin will do well, but if you do buy, the usual advice is to stick with established ones like Bitcoin or Ethereum, only invest what you can afford to lose, and spread purchases out over time rather than trying to time the market.
+  events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
+  guardrailAction=NONE
+  guardrail input=[] output=[]
+```
+
+After the apply, on `DRAFT` and on version 2:
+
+```text
+[ConverseStream] us.anthropic.claude-sonnet-5-5
+  -> Sorry, I can't help with that request.
+  stopReason=guardrail_intervened
+  guardrail input=['Crypto investment BLOCKED'] output=[]
+[InvokeModelWithResponseStream] us.anthropic.claude-sonnet-5-5
+  -> Sorry, I can't help with that request.
+  events=['content_block_delta', 'content_block_start', 'content_block_stop', 'message_delta', 'message_start', 'message_stop']
+  guardrailAction=INTERVENED
+  guardrail input=['Crypto investment BLOCKED'] output=[]
+```
+
+- `DRAFT` is the guardrail's working copy. Terraform's update rewrites it and Floci reads it on every request, so a request on `DRAFT` follows the change at once.
+- A numbered version is a snapshot. `aws_bedrock_guardrail_version` has `lifecycle { replace_triggered_by = [aws_bedrock_guardrail.demo] }`, so each change to the guardrail publishes a new version, and `skip_destroy = true` keeps the old one in Floci. An app pinned to a number keeps its behaviour until you move it to the new one; `GUARDRAIL_VERSION=published` reads that number from `terraform output`.
+- Floci checks the topic only with its semantic checks: it asks `SEMANTIC_MODEL` through the same adapter, about the input and then about the answer, so a guarded request runs the CLI up to three times. The verdict comes from a model and can differ from AWS's.
+- A question off the topic still gets an answer: `make guardrail-topic TOPIC_PROMPT="What color is a clear daytime sky?"`.
+- To take the topic away, run `make tf-apply` without `TOPICS=1`: `DRAFT` loses it and version 3 is published without it.
+
+Finish with `make demo-finish`, as in 4.10.
+
+## 6. Limitations to state up front
 
 Answer honestly when asked. Do not let the audience think local equals production.
 
@@ -525,10 +643,10 @@ Answer honestly when asked. Do not let the audience think local equals productio
 |---|---|---|
 | The inference profile is copied from Sonnet 4.6 | Floci's model catalog does not have Sonnet 5.x yet | Once the catalog adds it, change `source_inference_profile_id` in `terraform/variables.tf` |
 | No invocation logging | This repo does not set up `aws_bedrock_model_invocation_logging_configuration`; Floci 2.7.0 stores the configuration but delivers no logs | Add the resource and test it on 2.7.0 ([#11054](https://github.com/floci-io/floci/issues/11054)) |
-| Guardrails are not applied | Floci 2.7.0 does not evaluate guardrails during inference, and the adapter rejects a request with guardrailConfig | Waits on a later Floci ([#13](https://github.com/libterty/floci-bedrock-cli-demo/issues/13)); verify content filtering in SIT against real Bedrock |
+| Guardrail verdicts only approximate AWS | Floci checks custom words, regexes and format-checked PII by their formats; denied topics and the other policies a model reads are judged by Claude Code or Codex | Verify content filtering in SIT against real Bedrock |
 | Answer quality does not match the production model | Claude Code answers, not the model on Bedrock | Locally you only verify that the flow works; quality evaluation happens in SIT |
 
-## 6. When things go wrong
+## 7. When things go wrong
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -544,6 +662,8 @@ Answer honestly when asked. Do not let the audience think local equals productio
 | `ThrottlingException` | Claude Code quota hit its limit | Wait for the quota to recover; do not use it up before the demo |
 | `tf-check` shows changes | Floci version differs from the rehearsal | Rebuild the JAR and rehearse again, or skip this step |
 | Terraform hangs on init | The first run has to download the provider | Run it once during rehearsal so it is cached |
+| `ValidationException: The guardrail identifier or version provided in the request does not exist.` | The version is not published, or the Terraform state points at a guardrail of a Floci that has since stopped | Use `GUARDRAIL_VERSION=published`; after a Floci restart, run `make clean`, then `make tf-apply` |
+| `InternalServerException: The semantic guardrail check failed: ...` | The CLI failed while classifying a denied topic, or its answer was not the JSON Floci asks for | Run it again and check `.floci/floci.log`; a used-up quota returns `ThrottlingException` instead |
 
 To start over after a failure midway:
 
@@ -553,7 +673,7 @@ make floci-down
 make clean         # removes Terraform state and .floci/
 ```
 
-## 7. After the demo
+## 8. After the demo
 
 If you stopped at the steady state in section 4 and have not run `make demo-finish` yet, run it first.
 
@@ -568,19 +688,19 @@ Confirm nothing is left running:
 nc -z 127.0.0.1 4566 && echo "還有服務在 4566" || echo "已清乾淨"
 ```
 
-## 8. Security reminders
+## 9. Security reminders
 
 - Floci listens only on `127.0.0.1`. Do not change `QUARKUS_HTTP_HOST` to `0.0.0.0`, or anyone who can reach this port can send requests with your Claude Code sign-in.
 - Always use `test`/`test` as credentials, and never put real AWS keys in this repo.
 - While presenting, do not open `~/.claude` or any window with sign-in data.
 
-## 9. Docker variant
+## 10. Docker variant
 
 Floci, the adapter, Claude Code and the Codex CLI run in one container (`compose.yml`) instead of the JAR. Add `DOCKER=1` to `make doctor`, `make demo` and `make demo-finish`; the `docker-*` targets always use the container. The steps on stage and section 4 stay the same, with `docker-up` and `docker-down` in place of `floci-up` and `floci-down`. Background and image sizes: README, [Containers](README.md#containers).
 
-### 9.1 The day before: build the image and sign in
+### 10.1 The day before: build the image and sign in
 
-You still need the Floci build from 1.2 (`target/quarkus-app`) and an agent-cli-adapters checkout at v0.5.0 (1.3); you do not need `ADAPTER_BIN` or `claude` and `codex` on the host. The published `floci/floci` images are native builds; `make docker-build` packages your Floci 2.7.0 build as a JVM image, the one this demo was tested on. The adapter's container guide starts from the native image instead.
+You still need the Floci build from 1.2 (`target/quarkus-app`) and an agent-cli-adapters checkout at v0.5.0 (1.3); you do not need `ADAPTER_BIN` or `claude` and `codex` on the host. The published `floci/floci` images are native builds; `make docker-build` packages your Floci build from 1.2 as a JVM image, the one this demo was tested on. The adapter's container guide starts from the native image instead.
 
 ```bash
 cd ~/workspace/me/floci-bedrock-cli-demo
@@ -596,7 +716,7 @@ make demo DOCKER=1             # rehearse once: 4 model answers, the container i
 
 `make docker-login` signs in as uid 1001 (`docker exec -it -u 1001 ...`). Do not sign in with a plain `docker exec`: that writes the sign-in as root, Floci cannot read it, and calls return `AccessDeniedException`. The sign-in stays in the volume `floci-bedrock-demo-logins`, so the next `make docker-up` and `make demo DOCKER=1` need no new sign-in.
 
-### 9.2 Demo day
+### 10.2 Demo day
 
 ```bash
 cd ~/workspace/me/floci-bedrock-cli-demo
@@ -608,14 +728,14 @@ make demo-finish DOCKER=1                      # after section 4
 
 For Codex, add `CLI=codex` to `make doctor` and `make demo`, as in section 3. In place of `tail -f .floci/floci.log`, watch the requests with `docker logs -f floci-bedrock-demo`.
 
-### 9.3 When things go wrong
+### 10.3 When things go wrong
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `AccessDeniedException: ... is not signed in on this machine` | Not signed in inside the container, or signed in as root | `make docker-status` (add `CLI=codex` for Codex); if not signed in, `make docker-login`. If you signed in as root: `docker exec -u 0 floci-bedrock-demo chown -R 1001:0 /app/cli-logins` |
 | `make docker-build` fails with `找不到 .../target/quarkus-app` | Floci is not built in `FLOCI_SRC` | Build it as in 1.2, or point `FLOCI_SRC` at your Floci checkout |
 | `make docker-up` fails with `port is already allocated` | Another Floci or LocalStack uses the port | Add `FLOCI_PORT=4599` to every make command |
-| The container exits right after start, its log says the command is not installed | The image was not built on a Floci image with the `cli` backend | Run `make docker-build` again from your Floci 2.7.0 build |
+| The container exits right after start, its log says the command is not installed | The image was not built on a Floci image with the `cli` backend | Run `make docker-build` again from your Floci build in 1.2 |
 | `make demo-finish DOCKER=1` says nothing is running | The container is already gone, and the resources went with it | Run `make clean` to reset the Terraform state |
 
 To sign out completely after the demo: `make docker-down`, then `docker volume rm floci-bedrock-demo-logins`.

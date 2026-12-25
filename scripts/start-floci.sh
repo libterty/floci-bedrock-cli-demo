@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# 在本機背景啟動 Floci（JAR），Bedrock Runtime 走 cli backend。
+# 在本機背景啟動 Floci（JAR），Bedrock Runtime 走 cli backend，並套用請求帶的 guardrail。
 set -euo pipefail
 
 : "${FLOCI_JAR:?set FLOCI_JAR to floci/target/quarkus-app/quarkus-run.jar}"
 : "${ADAPTER_BIN:?set ADAPTER_BIN to the agent-cli-adapters binary}"
 FLOCI_PORT="${FLOCI_PORT:-4566}"
 CLI_ARGS="${CLI_ARGS:-claude}"
+# guardrail 語意檢查（拒絕主題等）用哪個模型判斷；同樣經過 adapter，花的是同一份訂閱額度。
+SEMANTIC_MODEL="${SEMANTIC_MODEL:-us.anthropic.claude-sonnet-5-5}"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 STATE_DIR="$(cd "$(dirname "$0")/.." && pwd)/.floci"
 
@@ -28,6 +30,9 @@ FLOCI_PORT="$FLOCI_PORT" \
 FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli \
 FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND="$ADAPTER_BIN" \
 FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS="$CLI_ARGS" \
+FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_ENABLED=true \
+FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS=cli \
+FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS_MODEL_ID="$SEMANTIC_MODEL" \
   nohup "$JAVA" -jar "$FLOCI_JAR" >"$STATE_DIR/floci.log" 2>&1 &
 echo $! >"$STATE_DIR/floci.pid"
 

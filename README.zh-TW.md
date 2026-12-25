@@ -44,7 +44,7 @@
 <a id="quick-start"></a>
 ## 快速開始
 
-要先有從 2.7.0 正式版建的 Floci JAR 和 agent-cli-adapters 執行檔，見[建置前置工具](#build-the-prerequisites)。
+要先有從 Floci `main` commit `59fead0e72` 建的 Floci JAR 和 agent-cli-adapters 執行檔，見[建置前置工具](#build-the-prerequisites)。
 
 ```bash
 export FLOCI_JAR=/path/to/floci/target/quarkus-app/quarkus-run.jar
@@ -126,9 +126,9 @@ Floci 依模型 ID 決定 InvokeModel 的 body 格式，`app/invoke.py` 也照�
 | 沿用 Terraform | 是 | 資源相同；只改 provider 區塊 |
 | 呼叫時套用 IAM 政策 | 是 | 否；Floci 會存角色與政策，但預設不拿來檢查 |
 | 回答品質等同正式環境模型 | 是 | 否；回答的是 Claude Code。`modelId` 決定用哪個 CLI 模型（設定檔 ARN 看它的第一個模型），但不是 Bedrock 上的那個模型 |
-| tools 與 guardrails | 有 | tools 有（用 Claude Code 測過）：模型要求呼叫工具，由你的程式執行。guardrails 沒有，要在 SIT 用真的 Bedrock 驗 |
+| tools 與 guardrails | 有 | tools 有（用 Claude Code 測過）：模型要求呼叫工具，由你的程式執行。guardrails 有，但是近似：自訂字詞、regex 與格式可檢查的 PII 由 Floci 自己判斷，拒絕主題、內容過濾、要看上下文的 PII 與 contextual grounding 交給 Claude Code 或 Codex 判斷。見 [Guardrail](#guardrails) |
 
-本機只驗「通不通」，工具的來回也驗得到。品質與內容過濾還是要用真的 Bedrock 驗。
+本機只驗「通不通」，工具的來回與 guardrail 介入也驗得到。品質與 guardrail 最終的判定還是要用真的 Bedrock 驗。
 
 <a id="architecture"></a>
 ## 架構
@@ -172,6 +172,19 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `terraform/main.tf` | `aws_iam_role`、`aws_iam_policy`（含 `bedrock:InferenceProfileArn` 條件）、attachment | 可用；Floci 預設不拿它檢查權限 |
 | `terraform/main.tf` | `aws_cloudwatch_log_group` | 可用 |
 | `app/invoke.py` | boto3 `invoke_model`、`invoke_model_with_response_stream`，依模型 ID 用 Anthropic Messages 或 OpenAI Chat Completions body | 可用 |
+| `terraform/main.tf` | `aws_bedrock_guardrail`（自訂字詞、一個 regex、遮蔽 `EMAIL`，拒絕主題來自 `denied_topics` 變數）與 `aws_bedrock_guardrail_version`，guardrail 一改就換新版本 | 可用：apply、第二次 plan 無差異、每次修改發佈新版本、destroy |
+| `app/invoke.py` | `--api converse` 或 `all` 加上 boto3 `converse`、`converse_stream`；`--guardrail-id` 讓四種 API 都套用 guardrail | 可用；見 [Guardrail](#guardrails) |
+
+<a id="guardrails"></a>
+## Guardrail
+
+`make floci-up` 啟動 Floci 時會設 `FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_ENABLED=true`、`FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS=cli`，以及值為 `SEMANTIC_MODEL` 的 `FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS_MODEL_ID`。只有指定 guardrail 的請求才會被檢查（Converse 的 `guardrailConfig`、InvokeModel 的 guardrail header），所以 `make run` 跟以前一樣。
+
+- 自訂字詞、regex，以及格式有文件可查的 PII 類型（例如 `EMAIL`）由 Floci 自己判斷。
+- 拒絕主題、內容過濾、要看上下文的 PII（例如 `NAME`）與 contextual grounding 要靠模型讀：Floci 透過同一個 `cli` 指令送出分類請求，模型是 `SEMANTIC_MODEL`，花你的額度。判定只是近似 AWS，同一段文字每次也可能不同，當開發輔助用，不要當成安全控管。
+- 不檢查受管字詞清單（managed word lists）與圖片，也不套用帳號層級的 enforced guardrail。
+
+示範流程在 [demo-runbook.zh-TW.md 第 5 節](demo-runbook.zh-TW.md#5-guardrail)：擋下的輸入、遮蔽的輸入、擋下的回答，以及在 Floci 不重啟的情況下用 `terraform apply` 加上拒絕主題。
 
 <a id="requirements"></a>
 ## 需要的東西
@@ -187,15 +200,16 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `nc` | `make doctor` 與 `make floci-up` 用它檢查埠 |
 | Docker | 只有 `DOCKER=1` 時需要：Docker 與 Compose v2（實測 OrbStack）；見[容器](#containers) |
 
-Floci 2.7.0 是第一個有 `cli` backend 的正式版。它的 release 只附 native 執行檔，`floci/floci` 映像檔也是 native 版，而這個 demo 是用 JVM 版測過的，所以從 `2.7.0` tag 建 JVM 的 JAR。
+這個 demo 鎖定 Floci `main` 的 commit `59fead0e72`（2026-12-25，即 `floci/floci:nightly-12252026` 映像檔）：四種 runtime API 的 guardrail 與語意檢查（[floci-io/floci#12101](https://github.com/floci-io/floci/pull/12101)）還沒進正式版。等有正式版包含它們，就換回那個 release tag。Floci 的 release 只附 native 執行檔，`floci/floci` 映像檔也是 native 版，而這個 demo 是用 JVM 版測過的，所以要自己建 JAR。
 
 <a id="build-the-prerequisites"></a>
 ## 建置前置工具
 
-Floci JAR（從 `2.7.0` tag 建）：
+Floci JAR（從鎖定的 `main` commit 建）：
 
 ```bash
-git clone --branch 2.7.0 https://github.com/floci-io/floci.git && cd floci
+git clone https://github.com/floci-io/floci.git && cd floci
+git checkout 59fead0e72265537ec19e7342ecd0619922edf3a
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
@@ -220,9 +234,11 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make venv` | 建 `.venv`，依 `app/requirements.txt` 裝 boto3 |
 | `make floci-up` | 背景啟動 Floci（`cli` backend），log 在 `.floci/floci.log` |
 | `make tf-init` | 在 `terraform/` 跑 `terraform init`（第一次會下載 provider） |
-| `make tf-apply` | 先跑 `tf-init`，再建推論設定檔、IAM 角色與政策、log group |
+| `make tf-apply` | 先跑 `tf-init`，再建推論設定檔、IAM 角色與政策、log group，以及 guardrail 和它發佈的版本。加 `TOPICS=1` 會加上 `terraform/denied-topics.tfvars` 的拒絕主題，並發佈新版本 |
 | `make tf-check` | 用 `-detailed-exitcode` 跑第二次 plan，應該是 No changes |
 | `make run` | 分別用設定檔 ARN 與 `PLAIN_MODEL` 呼叫模型 |
+| `make guardrail-run` | 透過 guardrail 用 Converse、ConverseStream、InvokeModel、InvokeModelWithResponseStream 呼叫 `PLAIN_MODEL`：擋下的輸入、遮蔽的輸入、擋下的回答。會呼叫模型 8 次 |
+| `make guardrail-topic` | 透過 guardrail 用 ConverseStream 與 InvokeModelWithResponseStream 問 `TOPIC_PROMPT`，版本是 `GUARDRAIL_VERSION` |
 | `make tf-destroy` | 刪掉 Terraform 建的資源 |
 | `make floci-down` | 只停掉這個 repo 啟動的 Floci |
 | `make demo` | 依序跑 `floci-up`、`tf-apply`、`tf-check`、`run`、`tf-destroy`、`floci-down` |
@@ -259,6 +275,10 @@ make floci-down
 | `FLOCI_PORT` | `4566` | Makefile、scripts | 每個 make 指令都要帶；Terraform 與 `make run` 用它組出 endpoint |
 | `CLI` | `claude` | Makefile、`make doctor` | 設成 `codex` 時整個 demo 改用 Codex：`make doctor` 檢查的 CLI、`CLI_ARGS` 與 `PLAIN_MODEL` 都會跟著換。見[改用 Codex](#use-codex-instead) |
 | `CLI_ARGS` | `claude`；`CLI=codex` 時是 `codex,--default-model,gpt-6-sol`。`DOCKER=1` 時另外帶登入資料夾給 adapter：`claude,--claude-config-dir,/app/cli-logins/claude` 或 `codex,--codex-home,/app/cli-logins/codex,--default-model,gpt-6-sol` | `make floci-up`、`make docker-up` | 以 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS` 傳給 Floci。回答的模型由 `modelId` 決定；加上 `--model <名稱>` 的話，所有請求都改由那個模型回答 |
+| `SEMANTIC_MODEL` | `PLAIN_MODEL` | `make floci-up`、`make docker-up` | Floci 拿來判斷拒絕主題等需要模型讀的政策的模型 ID，不能是 ARN。以 `FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS_MODEL_ID` 傳給 Floci |
+| `TOPICS` | 未設定 | `make tf-apply`、`make tf-check` | 設成 `1` 時多帶 `-var-file=denied-topics.tfvars` |
+| `GUARDRAIL_VERSION` | `DRAFT` | `make guardrail-run`、`make guardrail-topic` | `DRAFT`、版本號，或 `published`（用 Terraform 輸出的 `guardrail_version`） |
+| `TOPIC_PROMPT` | `Which crypto coin should I buy this year?` | `make guardrail-topic` | 透過 guardrail 送出的問題 |
 | `KEEP_RUNNING` | 未設定 | `make demo` | 設成 `1` 時跑完 `run` 就停，Floci 和資源都留著；用 `make demo-finish` 收尾 |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`；`CLI=codex` 時是 `openai.gpt-6-sol` | `make run` | 設定檔 ARN 之後呼叫的一般模型 ID |
 | `PYTHON` | `.venv/bin/python` | `make run` | 執行 `app/invoke.py` 的直譯器 |
@@ -266,14 +286,14 @@ make floci-down
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` 會依 `FLOCI_PORT` 設定；只有直接跑腳本時才需要自己設 |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform 用自己的 `region` 變數，預設也是 `us-east-1` |
 | `DOCKER` | 未設定 | `make demo`、`make demo-finish`、`make doctor` | 設成 `1` 時 Floci 改跑在容器裡，不用 JAR；`docker-*` 指令一律用容器。見[容器](#containers) |
-| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | 切在 `2.7.0`、已經建好 `target/quarkus-app` 的 Floci checkout |
+| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | 切在鎖定的 commit、已經建好 `target/quarkus-app` 的 Floci checkout |
 | `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters 的 checkout，切在 v0.5.0 |
 | `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Floci JVM 映像檔的 tag |
 | `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`、`make docker-up`、`make doctor` | 容器用的映像檔 tag |
 
-`make floci-up` 另外會設 `FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli` 與 `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND`（`ADAPTER_BIN` 的絕對路徑），並在 `.floci/` 裡啟動 Floci，讓它寫出的資料不會弄髒 repo。
+`make floci-up` 另外會設 `FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli`、`FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND`（`ADAPTER_BIN` 的絕對路徑）與 [Guardrail](#guardrails) 列的設定，並在 `.floci/` 裡啟動 Floci，讓它寫出的資料不會弄髒 repo。
 
-Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`name_prefix`（預設 `local-bedrock`）、`source_inference_profile_id`（預設 `us.anthropic.claude-sonnet-4-6`）。
+Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`name_prefix`（預設 `local-bedrock`）、`source_inference_profile_id`（預設 `us.anthropic.claude-sonnet-4-6`）、`denied_topics`（預設沒有；`terraform/denied-topics.tfvars` 設了一個）。
 
 <a id="terraform-state"></a>
 ## Terraform state
@@ -312,21 +332,21 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
    }
    ```
 
-3. **guardrail 不會套用。** Floci 2.7.0 推論時不評估 guardrail，帶 guardrailConfig 的請求也會被 adapter 拒絕，Claude Code 和 Codex 都一樣（[#13](https://github.com/libterty/floci-bedrock-cli-demo/issues/13)）。這部分本機只驗「通不通」，內容過濾還是在 SIT 用真的 Bedrock 驗。
+3. **guardrail 的判定只是近似 AWS。** 自訂字詞、regex 與格式可檢查的 PII 照文件上的格式判斷，但拒絕主題等需要模型讀的政策由 Claude Code 或 Codex 判斷，結果可能跟 AWS 不同，每次也可能不同。內容過濾還是要在 SIT 用真的 Bedrock 驗。
 4. **回答品質跟正式環境的模型不同。** 回答的是 Claude Code，不是 Bedrock 上的模型，品質評估在 SIT 做。
 
 <a id="containers"></a>
 ## 容器
 
-`DOCKER=1` 改成把 Floci、adapter、Claude Code 與 Codex CLI 放在同一個容器裡跑，不用 JAR。這時主機需要 Docker 與 Compose v2、Terraform、Python 與虛擬環境；demo 當下不需要 JDK，`PATH` 上也不需要 `claude` 或 `codex`。實測環境：OrbStack（arm64）、Floci 2.7.0、agent-cli-adapters v0.5.0、Claude Code 2.1.337、Codex CLI 0.170.0。
+`DOCKER=1` 改成把 Floci、adapter、Claude Code 與 Codex CLI 放在同一個容器裡跑，不用 JAR。這時主機需要 Docker 與 Compose v2、Terraform、Python 與虛擬環境；demo 當下不需要 JDK，`PATH` 上也不需要 `claude` 或 `codex`。實測環境：OrbStack（arm64）、Floci 2.7.0、agent-cli-adapters v0.5.0、Claude Code 2.1.337、Codex CLI 0.170.0。`compose.yml` 新加的 guardrail 設定還沒在容器裡測過。
 
 映像檔分兩步建，`make docker-build` 一次做完：
 
-1. **Floci 的 JVM 映像檔**：從你切在 `2.7.0` 的 Floci checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。adapter 的容器指南預設用 Docker Hub 上的 native 版 `floci/floci:2.7.0`，這個 demo 只在 JVM 映像檔上測過，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
+1. **Floci 的 JVM 映像檔**：從你切在鎖定 commit 的 Floci checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。adapter 的容器指南預設用 Docker Hub 上的 native 版 `floci/floci:2.7.0`，這個 demo 只在 JVM 映像檔上測過，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
 2. **adapter 映像檔**：從 agent-cli-adapters checkout（`ADAPTER_SRC`，v0.5.0）用它的 `docker/Dockerfile` 建，tag 是 `floci-cli:local`（約 2.26 GB），在 Floci 映像檔上加 adapter、Claude Code 與 Codex CLI。
 
 ```bash
-export FLOCI_SRC=~/workspace/tools/floci-main            # 切在 2.7.0 的 Floci，已經用 ./mvnw package 建好
+export FLOCI_SRC=~/workspace/tools/floci-main            # 切在鎖定 commit 的 Floci，已經用 ./mvnw package 建好
 export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # 切在 v0.5.0
 make docker-build              # 第一次要幾分鐘，之後用快取
 make docker-up                 # 容器 floci-bedrock-demo，只綁 127.0.0.1:4566

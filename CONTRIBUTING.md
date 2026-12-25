@@ -59,7 +59,7 @@ make demo
 
 `make demo` calls the model 4 times on your own Claude Code subscription. Say in the PR what you ran and what you saw.
 
-CI runs the checks above and a smoke test: it starts Floci 2.7.0 with the `cli` backend and a fixed answer (`.github/ci/fake-cli.sh`) in place of a signed-in CLI, then runs `terraform apply`, a second `terraform plan` that must show no changes, `app/invoke.py` and `terraform destroy`. It does not test the answers of Claude Code or Codex, so `make demo` is still yours to run.
+CI runs the checks above and a smoke test: it starts a Floci nightly image with the `cli` backend, guardrails on, and a fixed answer (`.github/ci/fake-cli.sh`) in place of a signed-in CLI, then runs `terraform apply`, a second `terraform plan` that must show no changes, `app/invoke.py`, the guardrail walkthrough of the runbook's section 5 (`.github/ci/check-guardrails.sh`) and `terraform destroy`. It does not test the answers of Claude Code or Codex, so `make demo` is still yours to run.
 
 ## Commits and pull requests
 
