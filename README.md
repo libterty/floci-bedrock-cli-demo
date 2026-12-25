@@ -14,7 +14,7 @@
   <a href="https://github.com/floci-io/floci"><img src="https://img.shields.io/badge/runs%20on-floci--io%2Ffloci-blue" alt="Runs on Floci"></a>
   <a href="https://github.com/maxkuo-gc/agent-cli-adapters"><img src="https://img.shields.io/badge/agent--cli--adapters-v0.5.0-555" alt="agent-cli-adapters v0.5.0"></a>
   <a href="https://developer.hashicorp.com/terraform"><img src="https://img.shields.io/badge/terraform-%3E%3D%201.6-844FBA?logo=terraform&logoColor=white" alt="Terraform >= 1.6"></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-%3E%3D%203.9-3776AB?logo=python&logoColor=white" alt="Python >= 3.9"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-%3E%3D%203.10-3776AB?logo=python&logoColor=white" alt="Python >= 3.10"></a>
   <a href="https://openjdk.org/"><img src="https://img.shields.io/badge/JDK-25-orange" alt="JDK 25"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
 </p>
@@ -181,7 +181,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | JDK | 25 |
 | Go | To build the adapter |
 | Terraform | 1.6 or later (tested with 1.15.8, provider hashicorp/aws 6.75.0) |
-| Python | 3.9 or later; `make venv` installs boto3 |
+| Python | 3.10 or later (boto3 1.45 dropped 3.9); `make venv` picks the newest `python3.x` on `PATH`, since macOS's own `python3` is 3.9, and installs boto3 |
 | Claude Code | `claude` on `PATH` and signed in |
 | Codex CLI | Only with `CLI=codex`: `codex` on `PATH` and signed in (tested with 0.174.0) |
 | `nc` | Used by `make doctor` and `make floci-up` to check the port |
@@ -262,6 +262,7 @@ make floci-down
 | `KEEP_RUNNING` | unset | `make demo` | `1` stops after `run` and leaves Floci and the resources up; finish with `make demo-finish` |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`; `openai.gpt-6-sol` with `CLI=codex` | `make run` | The plain model ID called after the profile ARN |
 | `PYTHON` | `.venv/bin/python` | `make run` | Interpreter for `app/invoke.py` |
+| `PYTHON3` | newest of `python3.14` to `python3.10`, else `python3` | `make venv`, `make doctor` | Interpreter that creates the venv; must be 3.10 or later |
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` sets it from `FLOCI_PORT`; set it yourself only when running the script directly |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform uses its own `region` variable, also `us-east-1` |
 | `DOCKER` | unset | `make demo`, `make demo-finish`, `make doctor` | `1` runs Floci in the container instead of the JAR; `docker-*` targets always use the container. See [Containers](#containers) |

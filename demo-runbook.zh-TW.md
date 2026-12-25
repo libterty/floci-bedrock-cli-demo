@@ -15,7 +15,7 @@ cd ~/workspace/me/floci-bedrock-cli-demo
 make doctor
 ```
 
-`make doctor` 會檢查 Java 25、Terraform 1.6 以上、Python 3.9 以上、`claude`、`nc`，以及 `FLOCI_JAR`、`ADAPTER_BIN`、Python 虛擬環境、4566 埠和 Terraform provider。每一項失敗都會印出要怎麼處理，全部通過時最後一行是「可以 demo」。
+`make doctor` 會檢查 Java 25、Terraform 1.6 以上、Python 3.10 以上、`claude`、`nc`，以及 `FLOCI_JAR`、`ADAPTER_BIN`、Python 虛擬環境、4566 埠和 Terraform provider。每一項失敗都會印出要怎麼處理，全部通過時最後一行是「可以 demo」。
 
 這時候還沒建 Floci 和 adapter，`FLOCI_JAR`、`ADAPTER_BIN`、虛擬環境會是 FAIL，先照 1.2 到 1.4 做完，1.5 彩排前再跑一次。
 
@@ -51,6 +51,8 @@ mkdir -p ~/bin && go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 cd ~/workspace/me/floci-bedrock-cli-demo
 make venv
 ```
+
+`make venv` 需要 Python 3.10 以上，而且會重建 `.venv`，所以用 macOS 內建 Python 3.9 建的舊環境也會一起換掉。沒有 Homebrew 的 Python 就先裝一個（`brew install python@3.13`），或用 `PYTHON3=/path/to/python3.x` 指定。
 
 ### 1.5 彩排一次
 

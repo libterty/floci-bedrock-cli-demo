@@ -48,15 +48,22 @@ else
   bad "找不到 terraform" "brew install terraform"
 fi
 
-if command -v python3 >/dev/null 2>&1; then
-  py_version="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
-  if version_ge "$py_version" 3.9; then
-    ok "Python $py_version"
+# 跟 make venv 用同一支直譯器：Makefile 會 export PYTHON3，直接跑這支腳本時照同樣順序找。
+if [ -z "${PYTHON3:-}" ]; then
+  PYTHON3=python3
+  for v in 3.14 3.13 3.12 3.11 3.10; do
+    if command -v "python$v" >/dev/null 2>&1; then PYTHON3="python$v"; break; fi
+  done
+fi
+if command -v "$PYTHON3" >/dev/null 2>&1; then
+  py_version="$("$PYTHON3" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+  if version_ge "$py_version" 3.10; then
+    ok "Python ${py_version}（${PYTHON3}）"
   else
-    bad "Python $py_version" "需要 3.9 以上"
+    bad "Python ${py_version}（${PYTHON3}）" "需要 3.10 以上（boto3 1.45 起不支援 3.9），裝好後用 PYTHON3=python3.13 指定"
   fi
 else
-  bad "找不到 python3" "安裝 Python 3.9 以上"
+  bad "找不到 $PYTHON3" "安裝 Python 3.10 以上"
 fi
 
 if command -v go >/dev/null 2>&1; then
@@ -133,7 +140,9 @@ if [ "$DOCKER" != 1 ]; then
   fi
 fi
 
-if [ -x "$ROOT/.venv/bin/python" ] && "$ROOT/.venv/bin/python" -c 'import boto3' >/dev/null 2>&1; then
+if [ -x "$ROOT/.venv/bin/python" ] && ! "$ROOT/.venv/bin/python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+  bad "Python 虛擬環境是 $("$ROOT/.venv/bin/python" -V 2>&1)" "make venv，用 3.10 以上重建"
+elif [ -x "$ROOT/.venv/bin/python" ] && "$ROOT/.venv/bin/python" -c 'import boto3' >/dev/null 2>&1; then
   ok "Python 虛擬環境（boto3 已安裝）"
 else
   bad "Python 虛擬環境沒有建好" "make venv"

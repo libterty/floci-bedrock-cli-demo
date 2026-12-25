@@ -15,7 +15,7 @@ cd ~/workspace/me/floci-bedrock-cli-demo
 make doctor
 ```
 
-`make doctor` checks Java 25, Terraform 1.6 or later, Python 3.9 or later, `claude`, `nc`, plus `FLOCI_JAR`, `ADAPTER_BIN`, the Python virtual environment, port 4566 and the Terraform provider. Each failure prints how to fix it. Its output is in Traditional Chinese: when everything passes, the last line starts with `可以 demo` ("ready to demo").
+`make doctor` checks Java 25, Terraform 1.6 or later, Python 3.10 or later, `claude`, `nc`, plus `FLOCI_JAR`, `ADAPTER_BIN`, the Python virtual environment, port 4566 and the Terraform provider. Each failure prints how to fix it. Its output is in Traditional Chinese: when everything passes, the last line starts with `可以 demo` ("ready to demo").
 
 At this point Floci and the adapter are not built yet, so `FLOCI_JAR`, `ADAPTER_BIN` and the virtual environment will show FAIL. Finish 1.2 through 1.4 first, then run it again before the 1.5 rehearsal.
 
@@ -51,6 +51,8 @@ mkdir -p ~/bin && go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 cd ~/workspace/me/floci-bedrock-cli-demo
 make venv
 ```
+
+`make venv` needs Python 3.10 or later and recreates `.venv`, so it also replaces a venv built with macOS's Python 3.9. Without Homebrew's Python, install one (`brew install python@3.13`) or pass `PYTHON3=/path/to/python3.x`.
 
 ### 1.5 Rehearse once
 
