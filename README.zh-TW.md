@@ -14,7 +14,7 @@
   <a href="https://github.com/floci-io/floci"><img src="https://img.shields.io/badge/runs%20on-floci--io%2Ffloci-blue" alt="Runs on Floci"></a>
   <a href="https://github.com/maxkuo-gc/agent-cli-adapters"><img src="https://img.shields.io/badge/agent--cli--adapters-v0.5.0-555" alt="agent-cli-adapters v0.5.0"></a>
   <a href="https://developer.hashicorp.com/terraform"><img src="https://img.shields.io/badge/terraform-%3E%3D%201.6-844FBA?logo=terraform&logoColor=white" alt="Terraform >= 1.6"></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-%3E%3D%203.9-3776AB?logo=python&logoColor=white" alt="Python >= 3.9"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-%3E%3D%203.10-3776AB?logo=python&logoColor=white" alt="Python >= 3.10"></a>
   <a href="https://openjdk.org/"><img src="https://img.shields.io/badge/JDK-25-orange" alt="JDK 25"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
 </p>
@@ -181,7 +181,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | JDK | 25 |
 | Go | 用來建 adapter |
 | Terraform | 1.6 以上（實測 1.15.8，provider hashicorp/aws 6.75.0） |
-| Python | 3.9 以上，`make venv` 會裝 boto3 |
+| Python | 3.10 以上（boto3 1.45 起不支援 3.9）；macOS 內建的 `python3` 是 3.9，所以 `make venv` 會挑 `PATH` 上最新的 `python3.x`，再裝 boto3 |
 | Claude Code | `claude` 在 `PATH` 上，而且已經登入 |
 | Codex CLI | 只有 `CLI=codex` 時需要：`codex` 在 `PATH` 上，而且已經登入（實測 0.174.0） |
 | `nc` | `make doctor` 與 `make floci-up` 用它檢查埠 |
@@ -262,6 +262,7 @@ make floci-down
 | `KEEP_RUNNING` | 未設定 | `make demo` | 設成 `1` 時跑完 `run` 就停，Floci 和資源都留著；用 `make demo-finish` 收尾 |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`；`CLI=codex` 時是 `openai.gpt-6-sol` | `make run` | 設定檔 ARN 之後呼叫的一般模型 ID |
 | `PYTHON` | `.venv/bin/python` | `make run` | 執行 `app/invoke.py` 的直譯器 |
+| `PYTHON3` | `python3.14` 到 `python3.10` 中最新的，都沒有就用 `python3` | `make venv`、`make doctor` | 建虛擬環境的直譯器，要 3.10 以上 |
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` 會依 `FLOCI_PORT` 設定；只有直接跑腳本時才需要自己設 |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform 用自己的 `region` 變數，預設也是 `us-east-1` |
 | `DOCKER` | 未設定 | `make demo`、`make demo-finish`、`make doctor` | 設成 `1` 時 Floci 改跑在容器裡，不用 JAR；`docker-*` 指令一律用容器。見[容器](#containers) |

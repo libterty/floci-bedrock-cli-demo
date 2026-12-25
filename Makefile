@@ -36,6 +36,9 @@ else
 $(error CLI 只能是 claude 或 codex，收到 $(CLI))
 endif
 PYTHON     ?= .venv/bin/python
+# make venv 用的直譯器：boto3 1.45 起需要 Python 3.10 以上，macOS 內建的 python3 還是 3.9，
+# 所以先找有版本號的 python3.x，都沒有才用 python3。
+PYTHON3    ?= $(firstword $(foreach v,3.14 3.13 3.12 3.11 3.10,$(shell command -v python$(v) 2>/dev/null)) python3)
 # KEEP_RUNNING=1：make demo 跑到 run 就停，Floci 與 Terraform 資源留著，之後用 make demo-finish 收尾。
 KEEP_RUNNING ?=
 PID_FILE   := .floci/floci.pid
@@ -48,7 +51,7 @@ FLOCI_CLI_IMAGE  ?= floci-cli:local
 CONTAINER  := floci-bedrock-demo
 COMPOSE    := docker compose -f compose.yml
 
-export FLOCI_PORT FLOCI_JAR ADAPTER_BIN CLI CLI_ARGS DOCKER FLOCI_CLI_IMAGE
+export FLOCI_PORT FLOCI_JAR ADAPTER_BIN CLI CLI_ARGS DOCKER FLOCI_CLI_IMAGE PYTHON3
 
 .PHONY: help doctor venv floci-up floci-down tf-init tf-apply tf-check tf-destroy run demo demo-finish aws-env clean \
         docker-build docker-up docker-login docker-status docker-down
@@ -79,7 +82,9 @@ doctor:
 	@./scripts/doctor.sh
 
 venv:
-	python3 -m venv .venv
+	@$(PYTHON3) -c 'import sys; sys.exit(sys.version_info < (3, 10))' || \
+	  { echo "$(PYTHON3) is $$($(PYTHON3) -V 2>&1); make venv needs Python 3.10 or later, set PYTHON3=..." >&2; exit 1; }
+	$(PYTHON3) -m venv --clear .venv
 	.venv/bin/pip install -q -r app/requirements.txt
 
 floci-up:
