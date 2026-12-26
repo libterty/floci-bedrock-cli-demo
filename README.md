@@ -44,7 +44,7 @@ Nothing about your code changes shape. The application changes only `endpoint_ur
 <a id="quick-start"></a>
 ## Quick Start
 
-You need a Floci JAR built from the 2.7.0 release and the agent-cli-adapters binary first; see [Build the prerequisites](#build-the-prerequisites).
+You need a Floci JAR built from Floci `main` at commit `59fead0e72` and the agent-cli-adapters binary first; see [Build the prerequisites](#build-the-prerequisites).
 
 ```bash
 export FLOCI_JAR=/path/to/floci/target/quarkus-app/quarkus-run.jar
@@ -126,9 +126,9 @@ Calling a model during local development has two blockers today: new team member
 | Terraform reuse | Yes | Same resources; only the provider block changes |
 | IAM policy enforced on invoke | Yes | No; Floci stores the role and policy but does not check them by default |
 | Answer quality matches the production model | Yes | No; Claude Code answers. The `modelId` picks the CLI model (a profile ARN by its first model), not the model on Bedrock |
-| Tools and guardrails | Yes | Tools yes (tested with Claude Code): the model asks for a tool and your code runs it. Guardrails no; verify them in SIT against real Bedrock |
+| Tools and guardrails | Yes | Tools yes (tested with Claude Code): the model asks for a tool and your code runs it. Guardrails yes, approximated: Floci checks custom words, regexes and format-checked PII itself, and asks Claude Code or Codex about denied topics, content filters, PII that needs context and contextual grounding. See [Guardrails](#guardrails) |
 
-Locally you verify that the path works, tool round trips included. Quality and content filtering still need real Bedrock.
+Locally you verify that the path works, tool round trips and guardrail interventions included. Quality and the final guardrail verdicts still need real Bedrock.
 
 <a id="architecture"></a>
 ## Architecture
@@ -172,6 +172,19 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `terraform/main.tf` | `aws_iam_role`, `aws_iam_policy` (with a `bedrock:InferenceProfileArn` condition), attachment | Works; by default Floci does not use it to check permissions |
 | `terraform/main.tf` | `aws_cloudwatch_log_group` | Works |
 | `app/invoke.py` | boto3 `invoke_model`, `invoke_model_with_response_stream`, Anthropic Messages or OpenAI Chat Completions body by model ID | Works |
+| `terraform/main.tf` | `aws_bedrock_guardrail` (custom words, a regex, `EMAIL` masked, denied topics from the `denied_topics` variable) and `aws_bedrock_guardrail_version`, replaced when the guardrail changes | Works: apply, second plan with no changes, a new version on each change, destroy |
+| `app/invoke.py` | `--api converse` or `all` adds boto3 `converse` and `converse_stream`; `--guardrail-id` applies a guardrail to all four | Works; see [Guardrails](#guardrails) |
+
+<a id="guardrails"></a>
+## Guardrails
+
+`make floci-up` starts Floci with `FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_ENABLED=true`, `FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS=cli` and `FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS_MODEL_ID` set to `SEMANTIC_MODEL`. A request is checked only when it names a guardrail (`guardrailConfig` on Converse, the guardrail headers on InvokeModel), so `make run` behaves as before.
+
+- Floci itself checks custom words, regexes and the PII types whose format is documented, such as `EMAIL`.
+- Denied topics, content filters, PII that needs context (such as `NAME`) and contextual grounding are read by a model: Floci sends a classification request through the same `cli` command, for `SEMANTIC_MODEL`, on your quota. A verdict approximates AWS's and can change between runs, so treat it as a development aid, not a security control.
+- Managed word lists and images are not checked, and the account's enforced guardrails are not applied.
+
+The walkthrough, a blocked input, a masked input, a blocked answer and a denied topic added with `terraform apply` while Floci keeps running, is in [demo-runbook.md section 5](demo-runbook.md#5-guardrails).
 
 <a id="requirements"></a>
 ## Requirements
@@ -187,15 +200,16 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `nc` | Used by `make doctor` and `make floci-up` to check the port |
 | Docker | Only with `DOCKER=1`: Docker with Compose v2 (tested with OrbStack); see [Containers](#containers) |
 
-Floci 2.7.0 is the first release with the `cli` backend. Its release assets are native executables and the `floci/floci` images are native builds, so build the JVM JAR from the `2.7.0` tag, as this demo was tested with a JVM build.
+This demo is pinned to Floci `main` at commit `59fead0e72` (2026-12-25, the `floci/floci:nightly-12252026` image): guardrails on all four runtime APIs and the semantic checks ([floci-io/floci#12101](https://github.com/floci-io/floci/pull/12101)) are not in a release yet. Move to the next release tag once one includes them. Floci's release assets and `floci/floci` images are native builds, and this demo was tested with a JVM build, so build the JAR yourself.
 
 <a id="build-the-prerequisites"></a>
 ## Build the prerequisites
 
-Floci JAR, from the `2.7.0` tag:
+Floci JAR, from the pinned `main` commit:
 
 ```bash
-git clone --branch 2.7.0 https://github.com/floci-io/floci.git && cd floci
+git clone https://github.com/floci-io/floci.git && cd floci
+git checkout 59fead0e72265537ec19e7342ecd0619922edf3a
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
@@ -220,9 +234,11 @@ go build -o ~/bin/agent-cli-adapters ./cmd/agent-cli-adapters
 | `make venv` | Creates `.venv` and installs boto3 from `app/requirements.txt` |
 | `make floci-up` | Starts Floci in the background with the `cli` backend; log in `.floci/floci.log` |
 | `make tf-init` | `terraform init` in `terraform/` (downloads the provider the first time) |
-| `make tf-apply` | Runs `tf-init`, then creates the inference profile, IAM role and policy, and log group |
+| `make tf-apply` | Runs `tf-init`, then creates the inference profile, IAM role and policy, log group, and the guardrail with a published version. `TOPICS=1` adds the denied topic in `terraform/denied-topics.tfvars` and publishes a new version |
 | `make tf-check` | A second plan with `-detailed-exitcode`; should show No changes |
 | `make run` | Calls the model through the profile ARN and through `PLAIN_MODEL` |
+| `make guardrail-run` | Calls `PLAIN_MODEL` through the guardrail with Converse, ConverseStream, InvokeModel and InvokeModelWithResponseStream: a blocked input, a masked input and a blocked answer. Calls the model 8 times |
+| `make guardrail-topic` | Asks `TOPIC_PROMPT` through the guardrail with ConverseStream and InvokeModelWithResponseStream, at `GUARDRAIL_VERSION` |
 | `make tf-destroy` | Deletes what Terraform created |
 | `make floci-down` | Stops only the Floci this repo started |
 | `make demo` | `floci-up`, `tf-apply`, `tf-check`, `run`, `tf-destroy`, `floci-down` in order |
@@ -259,6 +275,10 @@ make floci-down
 | `FLOCI_PORT` | `4566` | Makefile, scripts | Pass it to every make command; Terraform and `make run` build the endpoint from it |
 | `CLI` | `claude` | Makefile, `make doctor` | `codex` switches the whole demo to Codex: the CLI `make doctor` checks, `CLI_ARGS` and `PLAIN_MODEL`. See [Use Codex instead](#use-codex-instead) |
 | `CLI_ARGS` | `claude`; `codex,--default-model,gpt-6-sol` with `CLI=codex`. With `DOCKER=1` it also points the adapter at the sign-in folder: `claude,--claude-config-dir,/app/cli-logins/claude` or `codex,--codex-home,/app/cli-logins/codex,--default-model,gpt-6-sol` | `make floci-up`, `make docker-up` | Passed to Floci as `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS`. The `modelId` picks the model; adding `--model <name>` makes one model answer every request |
+| `SEMANTIC_MODEL` | `PLAIN_MODEL` | `make floci-up`, `make docker-up` | Model ID, not an ARN, that Floci asks about denied topics and the other policies a model reads. Passed as `FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS_MODEL_ID` |
+| `TOPICS` | unset | `make tf-apply`, `make tf-check` | `1` adds `-var-file=denied-topics.tfvars` |
+| `GUARDRAIL_VERSION` | `DRAFT` | `make guardrail-run`, `make guardrail-topic` | `DRAFT`, a version number, or `published` for the `guardrail_version` Terraform output |
+| `TOPIC_PROMPT` | `Which crypto coin should I buy this year?` | `make guardrail-topic` | The question sent through the guardrail |
 | `KEEP_RUNNING` | unset | `make demo` | `1` stops after `run` and leaves Floci and the resources up; finish with `make demo-finish` |
 | `PLAIN_MODEL` | `us.anthropic.claude-sonnet-5-5`; `openai.gpt-6-sol` with `CLI=codex` | `make run` | The plain model ID called after the profile ARN |
 | `PYTHON` | `.venv/bin/python` | `make run` | Interpreter for `app/invoke.py` |
@@ -266,14 +286,14 @@ make floci-down
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` sets it from `FLOCI_PORT`; set it yourself only when running the script directly |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform uses its own `region` variable, also `us-east-1` |
 | `DOCKER` | unset | `make demo`, `make demo-finish`, `make doctor` | `1` runs Floci in the container instead of the JAR; `docker-*` targets always use the container. See [Containers](#containers) |
-| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | Floci checkout at `2.7.0` with `target/quarkus-app` built |
+| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | Floci checkout at the pinned commit with `target/quarkus-app` built |
 | `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters checkout, at v0.5.0 |
 | `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Tag of the Floci JVM image |
 | `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`, `make docker-up`, `make doctor` | Tag of the image the container runs |
 
-`make floci-up` also sets `FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli` and `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND` (the absolute `ADAPTER_BIN` path), and starts Floci inside `.floci/` so the data it writes stays out of the repo.
+`make floci-up` also sets `FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli`, `FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND` (the absolute `ADAPTER_BIN` path) and the guardrail settings in [Guardrails](#guardrails), and starts Floci inside `.floci/` so the data it writes stays out of the repo.
 
-Terraform variables live in `terraform/variables.tf`: `floci_endpoint`, `region`, `name_prefix` (default `local-bedrock`) and `source_inference_profile_id` (default `us.anthropic.claude-sonnet-4-6`).
+Terraform variables live in `terraform/variables.tf`: `floci_endpoint`, `region`, `name_prefix` (default `local-bedrock`), `source_inference_profile_id` (default `us.anthropic.claude-sonnet-4-6`) and `denied_topics` (default none; `terraform/denied-topics.tfvars` sets one).
 
 <a id="terraform-state"></a>
 ## Terraform state
@@ -312,21 +332,21 @@ These wait on Floci fixes.
    }
    ```
 
-3. **Guardrails are not applied.** Floci 2.7.0 does not evaluate them during inference, and the adapter rejects a request that includes guardrailConfig, with Claude Code and Codex alike ([#13](https://github.com/libterty/floci-bedrock-cli-demo/issues/13)). Locally you only verify that the path works; content filtering still needs to be verified in SIT against real Bedrock.
+3. **Guardrail verdicts only approximate AWS.** Custom words, regexes and format-checked PII follow their documented formats, but denied topics and the other policies a model reads are judged by Claude Code or Codex, so a verdict can differ from AWS's and from one run to the next. Verify content filtering in SIT against real Bedrock.
 4. **Answer quality does not match the production model.** Claude Code answers, not the model on Bedrock, so evaluate quality in SIT.
 
 <a id="containers"></a>
 ## Containers
 
-`DOCKER=1` runs Floci, the adapter, Claude Code and the Codex CLI in one container instead of the JAR. The host then needs Docker with Compose v2, Terraform, Python and the venv, but no JDK at demo time and no `claude` or `codex` on `PATH`. Tested on OrbStack (arm64) with Floci 2.7.0, agent-cli-adapters v0.5.0, Claude Code 2.1.337 and Codex CLI 0.170.0.
+`DOCKER=1` runs Floci, the adapter, Claude Code and the Codex CLI in one container instead of the JAR. The host then needs Docker with Compose v2, Terraform, Python and the venv, but no JDK at demo time and no `claude` or `codex` on `PATH`. Tested on OrbStack (arm64) with Floci 2.7.0, agent-cli-adapters v0.5.0, Claude Code 2.1.337 and Codex CLI 0.170.0. The guardrail settings `compose.yml` now passes have not been tested in the container yet.
 
 The image is built in two steps, both by `make docker-build`:
 
-1. **Floci JVM image** from your Floci checkout at `2.7.0` (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The adapter's container guide starts from the published native image `floci/floci:2.7.0`; this demo has only been tested on the JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
+1. **Floci JVM image** from your Floci checkout at the pinned commit (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The adapter's container guide starts from the published native image `floci/floci:2.7.0`; this demo has only been tested on the JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
 2. **Adapter image** from the agent-cli-adapters checkout (`ADAPTER_SRC`, at v0.5.0) with its `docker/Dockerfile`, tagged `floci-cli:local` (about 2.26 GB). It adds the adapter, Claude Code and the Codex CLI on top of the Floci image.
 
 ```bash
-export FLOCI_SRC=~/workspace/tools/floci-main            # Floci at 2.7.0, built with ./mvnw package
+export FLOCI_SRC=~/workspace/tools/floci-main            # Floci at the pinned commit, built with ./mvnw package
 export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # checked out at v0.5.0
 make docker-build              # first run: a few minutes; later runs reuse the cache
 make docker-up                 # container floci-bedrock-demo on 127.0.0.1:4566 only

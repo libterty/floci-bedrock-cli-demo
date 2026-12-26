@@ -11,6 +11,9 @@ services:
       - "127.0.0.1:${FLOCI_PORT:?set by make}:4566"
     environment:
       FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_ARGS: ${CLI_ARGS:?set by make}
+      FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_ENABLED: "true"
+      FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS: cli
+      FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS_MODEL_ID: ${SEMANTIC_MODEL:?set by make}
     volumes:
       - cli-logins:/app/cli-logins
 

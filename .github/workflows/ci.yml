@@ -17,7 +17,9 @@ permissions:
   contents: read
 
 env:
-  FLOCI_IMAGE: floci/floci:2.7.0
+  # Built from Floci main 59fead0e72, the commit the README pins (guardrail semantic checks are not in a
+  # release yet). Move to the next release tag once one includes them.
+  FLOCI_IMAGE: floci/floci:nightly-12252026
   TERRAFORM_VERSION: "1.15.8"
   PYTHON_VERSION: "3.13"
 
@@ -59,7 +61,8 @@ jobs:
 
   # The demo flow against a real Floci, with a fixed answer instead of a signed-in CLI:
   # Terraform creates the resources, a second plan shows no drift, invoke.py calls InvokeModel and
-  # InvokeModelWithResponseStream through the inference profile and plain model ids, then Terraform
+  # InvokeModelWithResponseStream through the inference profile and plain model ids, the guardrail
+  # checks and the denied topic's hot apply run (.github/ci/check-guardrails.sh), then Terraform
   # destroys everything.
   smoke:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -84,6 +87,9 @@ jobs:
             -v "$PWD/.github/ci/fake-cli.sh:/ci/fake-cli.sh:ro" \
             -e FLOCI_SERVICES_BEDROCK_RUNTIME_BACKEND=cli \
             -e FLOCI_SERVICES_BEDROCK_RUNTIME_CLI_COMMAND=/ci/fake-cli.sh \
+            -e FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_ENABLED=true \
+            -e FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS=cli \
+            -e FLOCI_SERVICES_BEDROCK_RUNTIME_GUARDRAILS_SEMANTIC_CHECKS_MODEL_ID=us.anthropic.claude-sonnet-5-5 \
             "$FLOCI_IMAGE"
           for _ in $(seq 1 60); do
             if nc -z 127.0.0.1 4566; then exit 0; fi
@@ -116,6 +122,10 @@ jobs:
             echo "::error::Expected the answer 'blue' from 6 calls, got it from $answers."
             exit 1
           fi
+      - name: Guardrail blocks, masks and blocks the answer
+        run: .github/ci/check-guardrails.sh base
+      - name: A denied topic applied with Terraform blocks the next stream
+        run: .github/ci/check-guardrails.sh hot-apply
       - name: terraform destroy
         run: terraform -chdir=terraform destroy -auto-approve -input=false -var floci_endpoint="$ENDPOINT"
       - name: Floci log

@@ -73,3 +73,76 @@ resource "aws_iam_role_policy_attachment" "invoke" {
   role       = aws_iam_role.app.name
   policy_arn = aws_iam_policy.invoke.arn
 }
+
+# Guardrail：Floci 在推論時套用的三種政策（自訂字詞、regex、格式可檢查的 PII）都放一個。
+# denied_topics 預設是空的；加了主題後，Floci 要開語意檢查才會判斷（見 demo-runbook.md 第 5 節）。
+resource "aws_bedrock_guardrail" "demo" {
+  name                      = "${var.name_prefix}-guardrail"
+  description               = "Local development guardrail for the demo app"
+  blocked_input_messaging   = "Sorry, I can't help with that request."
+  blocked_outputs_messaging = "Sorry, the answer was blocked by the guardrail."
+
+  word_policy_config {
+    # 輸入和輸出都擋。
+    words_config {
+      text = "Project Phoenix"
+    }
+    # 只擋模型的回答：輸入可以提到它，回答一出現就整段換成 blocked_outputs_messaging。
+    words_config {
+      text           = "falcon"
+      input_enabled  = false
+      input_action   = "NONE"
+      output_enabled = true
+      output_action  = "BLOCK"
+    }
+  }
+
+  sensitive_information_policy_config {
+    # 沒寫 input_action 的話，Floci 和 AWS 都不檢查 ANONYMIZE 實體的輸入。
+    pii_entities_config {
+      type          = "EMAIL"
+      action        = "ANONYMIZE"
+      input_action  = "ANONYMIZE"
+      output_action = "ANONYMIZE"
+    }
+    regexes_config {
+      name          = "employee_id"
+      description   = "Employee ID such as EMP-123456"
+      pattern       = "EMP-[0-9]{6}"
+      action        = "ANONYMIZE"
+      input_action  = "ANONYMIZE"
+      output_action = "ANONYMIZE"
+    }
+  }
+
+  dynamic "topic_policy_config" {
+    for_each = length(var.denied_topics) > 0 ? [1] : []
+    content {
+      dynamic "topics_config" {
+        for_each = var.denied_topics
+        content {
+          name       = topics_config.value.name
+          definition = topics_config.value.definition
+          examples   = topics_config.value.examples
+          type       = "DENY"
+        }
+      }
+    }
+  }
+
+  tags = {
+    env = "local"
+  }
+}
+
+# 發佈一個編號版本。guardrail 一改（例如加主題）就換成新版本；
+# skip_destroy 讓舊版本留在 Floci 裡，所以改版後舊版本號還能用來比較。
+resource "aws_bedrock_guardrail_version" "demo" {
+  guardrail_arn = aws_bedrock_guardrail.demo.guardrail_arn
+  description   = "Published by Terraform"
+  skip_destroy  = true
+
+  lifecycle {
+    replace_triggered_by = [aws_bedrock_guardrail.demo]
+  }
+}

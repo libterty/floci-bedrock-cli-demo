@@ -22,3 +22,13 @@ variable "source_inference_profile_id" {
   type    = string
   default = "us.anthropic.claude-sonnet-4-6"
 }
+
+# guardrail 的拒絕主題，預設沒有。demo 用 denied-topics.tfvars 在 Floci 跑著的時候加上去。
+variable "denied_topics" {
+  type = list(object({
+    name       = string
+    definition = string
+    examples   = optional(list(string), [])
+  }))
+  default = []
+}

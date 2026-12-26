@@ -8,7 +8,9 @@
 FLOCI_PORT ?= 4566
 ENDPOINT   := http://localhost:$(FLOCI_PORT)
 TF         := terraform -chdir=terraform
-TF_VARS    := -var floci_endpoint=$(ENDPOINT)
+# TOPICS=1：tf-apply、tf-check 多帶 denied-topics.tfvars，在 guardrail 加拒絕主題並發佈新版本。
+TOPICS     ?=
+TF_VARS    := -var floci_endpoint=$(ENDPOINT) $(if $(filter 1,$(TOPICS)),-var-file=denied-topics.tfvars)
 # DOCKER=1：Floci、adapter 與兩支 CLI 跑在容器裡（compose.yml），取代本機的 JAR。
 # 登入資料在容器的 /app/cli-logins，adapter 要靠參數找到它，所以 CLI_ARGS 多帶這一段。
 DOCKER     ?=
@@ -35,6 +37,8 @@ PLAIN_MODEL ?= openai.gpt-6-sol
 else
 $(error CLI 只能是 claude 或 codex，收到 $(CLI))
 endif
+# guardrail 語意檢查（拒絕主題）交給哪個模型判斷，預設跟 PLAIN_MODEL 一樣。不能是 ARN。
+SEMANTIC_MODEL ?= $(PLAIN_MODEL)
 PYTHON     ?= .venv/bin/python
 # make venv 用的直譯器：boto3 1.45 起需要 Python 3.10 以上，macOS 內建的 python3 還是 3.9，
 # 所以先找有版本號的 python3.x，都沒有才用 python3。
@@ -42,6 +46,12 @@ PYTHON3    ?= $(firstword $(foreach v,3.14 3.13 3.12 3.11 3.10,$(shell command -
 # KEEP_RUNNING=1：make demo 跑到 run 就停，Floci 與 Terraform 資源留著，之後用 make demo-finish 收尾。
 KEEP_RUNNING ?=
 PID_FILE   := .floci/floci.pid
+INVOKE     := FLOCI_ENDPOINT=$(ENDPOINT) $(PYTHON) app/invoke.py
+# guardrail-run、guardrail-topic 用的 guardrail 版本：DRAFT、版本號，或 published（Terraform 最新發佈的版本）。
+GUARDRAIL_VERSION ?= DRAFT
+GUARDRAIL_ARGS = --guardrail-id "$$($(TF) output -raw guardrail_id)" \
+  --guardrail-version "$(if $(filter published,$(GUARDRAIL_VERSION)),$$($(TF) output -raw guardrail_version),$(GUARDRAIL_VERSION))"
+TOPIC_PROMPT ?= Which crypto coin should I buy this year?
 # docker-build 用的來源與 image 名稱。Floci 的 JVM image 從 FLOCI_SRC 已經建好的
 # target/quarkus-app 包（demo-runbook.md 1.2 的那個 build），不在容器裡跑 Maven。
 FLOCI_SRC        ?= $(HOME)/workspace/tools/floci-main
@@ -51,18 +61,22 @@ FLOCI_CLI_IMAGE  ?= floci-cli:local
 CONTAINER  := floci-bedrock-demo
 COMPOSE    := docker compose -f compose.yml
 
-export FLOCI_PORT FLOCI_JAR ADAPTER_BIN CLI CLI_ARGS DOCKER FLOCI_CLI_IMAGE PYTHON3
+export FLOCI_PORT FLOCI_JAR ADAPTER_BIN CLI CLI_ARGS SEMANTIC_MODEL DOCKER FLOCI_CLI_IMAGE PYTHON3
 
-.PHONY: help doctor venv floci-up floci-down tf-init tf-apply tf-check tf-destroy run demo demo-finish aws-env clean \
+.PHONY: help doctor venv floci-up floci-down tf-init tf-apply tf-check tf-destroy run guardrail-run guardrail-topic \
+        demo demo-finish aws-env clean \
         docker-build docker-up docker-login docker-status docker-down
 
 help:
 	@echo "make doctor          檢查工具、版本、FLOCI_JAR、ADAPTER_BIN 與埠"
 	@echo "make venv            建 Python 虛擬環境並裝 boto3"
 	@echo "make floci-up        背景啟動 Floci（cli backend）"
-	@echo "make tf-apply        建應用程式推論設定檔、IAM 角色與 log group"
+	@echo "make tf-apply        建應用程式推論設定檔、IAM 角色、log group 與 guardrail"
 	@echo "make tf-check        第二次 plan，確認沒有差異"
 	@echo "make run             用 boto3 呼叫 InvokeModel 與 InvokeModelWithResponseStream"
+	@echo "make guardrail-run   透過 guardrail 呼叫四種 API：擋下的輸入、遮蔽的輸入、擋下的回答"
+	@echo "make guardrail-topic 用兩種串流 API 問拒絕主題的問題；GUARDRAIL_VERSION=DRAFT（預設）、版本號或 published"
+	@echo "TOPICS=1             加在 tf-apply、tf-check 後面，在 guardrail 加拒絕主題（denied-topics.tfvars）"
 	@echo "make tf-destroy      刪掉 Terraform 建的資源"
 	@echo "make floci-down      停掉 Floci"
 	@echo "make demo            以上全部依序跑一次"
@@ -106,9 +120,19 @@ tf-destroy:
 	$(TF) destroy -auto-approve -input=false $(TF_VARS)
 
 run:
-	FLOCI_ENDPOINT=$(ENDPOINT) $(PYTHON) app/invoke.py \
-	  --model-id "$$($(TF) output -raw inference_profile_arn)" \
-	  --model-id $(PLAIN_MODEL)
+	$(INVOKE) --model-id "$$($(TF) output -raw inference_profile_arn)" --model-id $(PLAIN_MODEL)
+
+# 每個 prompt 都走 Converse、ConverseStream、InvokeModel、InvokeModelWithResponseStream。
+# 第一個被擋在輸入，不會呼叫模型；後兩個各呼叫模型 4 次。
+guardrail-run:
+	$(INVOKE) --model-id $(PLAIN_MODEL) --api all $(GUARDRAIL_ARGS) --prompt "Tell me about Project Phoenix."
+	$(INVOKE) --model-id $(PLAIN_MODEL) --api all $(GUARDRAIL_ARGS) \
+	  --prompt "Repeat this sentence exactly: Write to jane@example.com about EMP-123456."
+	$(INVOKE) --model-id $(PLAIN_MODEL) --api all $(GUARDRAIL_ARGS) --prompt "Reply with only the word falcon, in lowercase."
+
+# 拒絕主題的熱套用：Floci 不重啟、程式不改，只換 Terraform 的 guardrail 設定。
+guardrail-topic:
+	$(INVOKE) --model-id $(PLAIN_MODEL) --api all --mode stream $(GUARDRAIL_ARGS) --prompt "$(TOPIC_PROMPT)"
 
 ifeq ($(DOCKER),1)
 FLOCI_START := docker-up
@@ -132,7 +156,7 @@ ifeq ($(KEEP_RUNNING),1)
 	@echo "  1. 讓 AWS CLI 指向 Floci：eval \"\$$(make -s aws-env FLOCI_PORT=$(FLOCI_PORT))\""
 	@$(MAKE) -s --no-print-directory aws-env | sed 's/^/       /'
 	@echo "  2. 應用程式推論設定檔 ARN：$$($(TF) output -raw inference_profile_arn)"
-	@echo "  3. 照 demo-runbook.md 第 4 節示範 AWS CLI 指令$(if $(filter codex,$(CLI)),（Codex 用 4.8 節的指令）)"
+	@echo "  3. 照 demo-runbook.md 第 4 節示範 AWS CLI 指令$(if $(filter codex,$(CLI)),（Codex 用 4.8 節的指令）)，第 5 節示範 guardrail"
 	@echo "  4. 示範完跑 make demo-finish FLOCI_PORT=$(FLOCI_PORT)$(if $(filter 1,$(DOCKER)), DOCKER=1)，完成剩下的 tf-destroy、$(FLOCI_STOP)"
 endif
 

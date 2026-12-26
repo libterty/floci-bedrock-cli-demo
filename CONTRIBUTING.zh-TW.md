@@ -59,7 +59,7 @@ make demo
 
 `make demo` 會用你自己的 Claude Code 訂閱呼叫模型 4 次。請在 PR 裡寫你跑了什麼、看到什麼結果。
 
-CI 會跑上面的檢查，再加一個冒煙測試：啟動 Floci 2.7.0 的 `cli` backend，用固定的回答（`.github/ci/fake-cli.sh`）取代已登入的 CLI，接著跑 `terraform apply`、再跑一次 `terraform plan`（必須沒有變更）、`app/invoke.py`，最後 `terraform destroy`。CI 不會測 Claude Code 或 Codex 實際的回答，所以 `make demo` 還是要自己跑。
+CI 會跑上面的檢查，再加一個冒煙測試：用 Floci 的 nightly 映像檔啟動 `cli` backend 並打開 guardrail，用固定的回答（`.github/ci/fake-cli.sh`）取代已登入的 CLI，接著跑 `terraform apply`、再跑一次 `terraform plan`（必須沒有變更）、`app/invoke.py`、runbook 第 5 節的 guardrail 流程（`.github/ci/check-guardrails.sh`），最後 `terraform destroy`。CI 不會測 Claude Code 或 Codex 實際的回答，所以 `make demo` 還是要自己跑。
 
 ## Commit 與 PR
 
