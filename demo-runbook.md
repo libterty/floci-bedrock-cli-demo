@@ -21,21 +21,21 @@ At this point Floci and the adapter are not built yet, so `FLOCI_JAR`, `ADAPTER_
 
 Claude Code's sign-in state cannot be checked automatically: run `claude` once by hand and confirm you do not need to sign in again. For a Codex demo, run `make doctor CLI=codex` instead: it checks `codex` and its sign-in (`codex login status`) in place of `claude`.
 
-### 1.2 Build the Floci JAR (pinned main commit)
+### 1.2 Build the Floci JAR (release 2.8.0)
 
-Guardrails on all four runtime APIs and the semantic checks behind denied topics are on Floci `main` but not in a release yet, so this demo is pinned to commit `59fead0e72` (2026-12-25, the `floci/floci:nightly-12252026` image). Move to the next release tag once one includes them. Floci releases ship native executables only, so build the JVM JAR yourself. Build it in a fixed location, not a temp directory, so it survives a reboot.
+This demo is pinned to Floci `2.8.0` (2026-12-31), the first release with guardrails on all four runtime APIs and the semantic checks behind denied topics. Floci releases ship native executables only, so build the JVM JAR yourself. Build it in a fixed location, not a temp directory, so it survives a reboot.
 
 ```bash
 mkdir -p ~/workspace/tools && cd ~/workspace/tools
 git clone https://github.com/floci-io/floci.git floci-main && cd floci-main
-git checkout 59fead0e72265537ec19e7342ecd0619922edf3a
+git checkout 2.8.0
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
 ls target/quarkus-app/quarkus-run.jar
 ```
 
-An existing `floci-main` checkout: run `git fetch && git checkout 59fead0e72265537ec19e7342ecd0619922edf3a`, then rerun the `./mvnw` line with `clean package` in place of `package`. Classes left from an older build can otherwise fail the Quarkus build (`ServiceConfigurationError: ... not found`). To move to a later release, check out its tag the same way.
+An existing `floci-main` checkout: run `git fetch --tags && git checkout 2.8.0`, then rerun the `./mvnw` line with `clean package` in place of `package`. Classes left from an older build can otherwise fail the Quarkus build (`ServiceConfigurationError: ... not found`). To move to a later release, check out its tag the same way.
 
 ### 1.3 Build agent-cli-adapters
 

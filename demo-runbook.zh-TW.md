@@ -21,21 +21,21 @@ make doctor
 
 Claude Code 的登入狀態沒辦法自動檢查：先手動跑一次 `claude`，確認不用重新登入。要用 Codex demo 的話改跑 `make doctor CLI=codex`：它改檢查 `codex` 和它的登入狀態（`codex login status`），不檢查 `claude`。
 
-### 1.2 建 Floci JAR（鎖定的 main commit）
+### 1.2 建 Floci JAR（2.8.0 正式版）
 
-四種 runtime API 的 guardrail，以及判斷拒絕主題用的語意檢查，都已經在 Floci `main` 上，但還沒進正式版，所以這個 demo 鎖定 commit `59fead0e72`（2026-12-25，即 `floci/floci:nightly-12252026` 映像檔）。等有正式版包含它們，就換回那個 release tag。Floci 的 release 只附 native 執行檔，所以要自己建 JVM 的 JAR。建在固定位置，不要用暫存目錄，重開機才不會不見。
+這個 demo 鎖定 Floci `2.8.0`（2026-12-31），這是第一個包含四種 runtime API 的 guardrail，以及判斷拒絕主題用的語意檢查的正式版。Floci 的 release 只附 native 執行檔，所以要自己建 JVM 的 JAR。建在固定位置，不要用暫存目錄，重開機才不會不見。
 
 ```bash
 mkdir -p ~/workspace/tools && cd ~/workspace/tools
 git clone https://github.com/floci-io/floci.git floci-main && cd floci-main
-git checkout 59fead0e72265537ec19e7342ecd0619922edf3a
+git checkout 2.8.0
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
 ls target/quarkus-app/quarkus-run.jar
 ```
 
-已經有 `floci-main`：跑 `git fetch && git checkout 59fead0e72265537ec19e7342ecd0619922edf3a`，再把 `./mvnw` 那一行的 `package` 換成 `clean package` 重跑。不 clean 的話，舊版留下的 class 可能讓 Quarkus build 失敗（`ServiceConfigurationError: ... not found`）。之後要換更新的正式版，一樣 checkout 它的 tag。
+已經有 `floci-main`：跑 `git fetch --tags && git checkout 2.8.0`，再把 `./mvnw` 那一行的 `package` 換成 `clean package` 重跑。不 clean 的話，舊版留下的 class 可能讓 Quarkus build 失敗（`ServiceConfigurationError: ... not found`）。之後要換更新的正式版，一樣 checkout 它的 tag。
 
 ### 1.3 建 agent-cli-adapters
 

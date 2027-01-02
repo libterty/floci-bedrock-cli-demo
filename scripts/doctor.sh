@@ -137,7 +137,7 @@ if [ "$DOCKER" != 1 ]; then
       done
       case "$jar_classes" in
         *bedrockruntime/GuardrailSemanticChecks.class*) ;;
-        *) bad "FLOCI_JAR 沒有 guardrail 語意檢查，是 pin 的 commit 之前的版本" "照 demo-runbook.md 1.2 從 pin 的 commit 重建（要 clean package）" ;;
+        *) bad "FLOCI_JAR 沒有 guardrail 語意檢查，是 2.8.0 之前的版本" "照 demo-runbook.md 1.2 從 2.8.0 重建（要 clean package）" ;;
       esac
     fi
   else
