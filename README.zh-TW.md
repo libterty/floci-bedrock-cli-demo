@@ -138,17 +138,27 @@ flowchart TB
     App["app/invoke.py<br/>(boto3)"]
     TF["terraform/<br/>(hashicorp/aws)"]
     subgraph Floci ["Floci<br/>127.0.0.1:4566"]
-        RT["bedrock-runtime<br/>backend=cli"]
+        Conv["Converse<br/>ConverseStream<br/>Converse body"]
+        Inv["InvokeModel<br/>與串流版本<br/>Anthropic 或<br/>OpenAI body"]
+        Tr["把 body<br/>翻成 Converse"]
+        G["guardrail<br/>（請求有指定時）"]
+        Cli["cli backend：<br/>啟動指令"]
         CP["bedrock<br/>control plane<br/>iam, sts, logs"]
     end
     Adapter["agent-cli-<br/>adapters<br/>v0.5.0"]
-    Claude["claude<br/>or codex<br/>(your sign-in)"]
-    App -->|"InvokeModel<br/>(or its<br/>stream variant)"| RT
-    RT -->|"stdin:<br/>Converse JSON"| Adapter
-    Adapter -.->|"stdout:<br/>ConverseStream<br/>JSONL"| RT
+    Claude["claude<br/>or codex<br/>（你的登入）"]
+    App -->|"converse"| Conv
+    App -->|"invoke_model"| Inv
+    Inv --> Tr --> G
+    Conv --> G
+    G --> Cli
+    Cli -->|"stdin：一個 JSON，<br/>operation 是 Converse<br/>或 ConverseStream"| Adapter
+    Adapter -.->|"stdout:<br/>ConverseStream<br/>JSONL"| Cli
     Adapter --> Claude
     TF -->|"provider<br/>endpoints"| CP
 ```
+
+InvokeModel 和 Converse 是兩個獨立的 Bedrock API，路徑分別是 `POST /model/{id}/invoke` 和 `POST /model/{id}/converse`，由呼叫端選一個，兩者不會互相呼叫。InvokeModel 的 body 是各家模型自己的格式，Converse 的 body 是 AWS 給所有模型的統一格式。Floci 在 `cli` backend 裡自己把 InvokeModel 的 body 翻成 Converse request，所以 agent-cli-adapters 只要懂一種協定，也分不出呼叫端用的是哪個 API。
 
 `app/invoke.py` 代表你的應用程式呼叫模型的那一步，例如 agent 的 InvokeModel。應用程式不會自己執行 agent-cli-adapters，是 Floci 每收到一個請求就啟動一次。Floci 預設只聽 `127.0.0.1`。
 
@@ -162,6 +172,33 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 
 - `read_timeout` 要大於 Floci 的 `floci.services.bedrock-runtime.cli.request-timeout-seconds`（預設 300）。
 - 用 `total_max_attempts=1` 關掉重試；`max_attempts=1` 還是會多試一次，重複耗用額度。
+
+### 請求流程
+
+連結指向這個 demo 鎖定的 Floci commit `59fead0e72`。
+
+**Converse 與 ConverseStream**
+
+1. [BedrockRuntimeController.java:69](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L69) 解析 body，檢查 `messages` 與 `toolConfig`。
+2. guardrail 有開、body 又有 `guardrailConfig` 時，[BedrockRuntimeService.java:51](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L51) 先檢查輸入，回答回來後再檢查回答。輸入被擋下就回 guardrail 的回答，不會啟動指令。
+3. [CliBackend.java:131](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L131) 查出 application inference profile 的模型 ID（查不到回 400），再由 [CliBackend.java:355](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) 等空出來的並行名額、啟動指令，把請求寫進 stdin。
+
+**InvokeModel 與 InvokeModelWithResponseStream**
+
+1. [BedrockRuntimeController.java:84](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L84) 讀 guardrail header（`X-Amzn-Bedrock-GuardrailIdentifier`、`X-Amzn-Bedrock-GuardrailVersion`），body 當 bytes 留著。
+2. [CliBackend.java:191](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L191) 依模型 ID 在 [InvokeModelFormat.java:54](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/InvokeModelFormat.java#L54) 選 body 格式：`anthropic` 模型用 Anthropic Messages，`openai` 模型用 OpenAI Chat Completions，其他回 400。接著把 body 翻成 Converse request。
+3. guardrail 有開、又有 guardrail header 時，[BedrockRuntimeService.java:65](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L65) 透過 [InvokeModelGuard.java:79](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/InvokeModelGuard.java#L79) 檢查翻好的輸入，跟 Converse 一樣。
+4. 一樣由 [CliBackend.java:355](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) 啟動指令，stdin 寫的是 `Converse`，串流版本是 `ConverseStream`。
+5. Converse 的回答轉回原本 body 的格式，token 數放在 response header。
+
+兩條路寫進 stdin 的內容一樣：
+
+```json
+{"protocolVersion": 1, "operation": "Converse", "requestId": "<uuid>", "modelId": "us.anthropic.claude-sonnet-5-5",
+ "request": {"messages": [...], "system": [...], "inferenceConfig": {...}}}
+```
+
+指令一行回一個 ConverseStream 事件，Converse 和 InvokeModel 也一樣：Floci 再把這些事件組成一個完整的回應。
 
 <a id="what-it-demonstrates"></a>
 ## 示範內容

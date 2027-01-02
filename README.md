@@ -138,17 +138,27 @@ flowchart TB
     App["app/invoke.py<br/>(boto3)"]
     TF["terraform/<br/>(hashicorp/aws)"]
     subgraph Floci ["Floci<br/>127.0.0.1:4566"]
-        RT["bedrock-runtime<br/>backend=cli"]
+        Conv["Converse<br/>ConverseStream<br/>Converse body"]
+        Inv["InvokeModel<br/>and its stream<br/>variant<br/>Anthropic or<br/>OpenAI body"]
+        Tr["translate<br/>the body to<br/>Converse"]
+        G["guardrail<br/>if the request<br/>names one"]
+        Cli["cli backend:<br/>starts the<br/>command"]
         CP["bedrock<br/>control plane<br/>iam, sts, logs"]
     end
     Adapter["agent-cli-<br/>adapters<br/>v0.5.0"]
     Claude["claude<br/>or codex<br/>(your sign-in)"]
-    App -->|"InvokeModel<br/>(or its<br/>stream variant)"| RT
-    RT -->|"stdin:<br/>Converse JSON"| Adapter
-    Adapter -.->|"stdout:<br/>ConverseStream<br/>JSONL"| RT
+    App -->|"converse"| Conv
+    App -->|"invoke_model"| Inv
+    Inv --> Tr --> G
+    Conv --> G
+    G --> Cli
+    Cli -->|"stdin: one JSON,<br/>operation Converse<br/>or ConverseStream"| Adapter
+    Adapter -.->|"stdout:<br/>ConverseStream<br/>JSONL"| Cli
     Adapter --> Claude
     TF -->|"provider<br/>endpoints"| CP
 ```
+
+InvokeModel and Converse are two separate Bedrock APIs, `POST /model/{id}/invoke` and `POST /model/{id}/converse`, and the caller picks one; neither calls the other. An InvokeModel body is in the model's own format, a Converse body in AWS's format for every model. Floci turns an InvokeModel body into a Converse request itself, inside the `cli` backend, so agent-cli-adapters speaks only one protocol and cannot tell which API the caller used.
 
 `app/invoke.py` stands in for your application's model call, for example an agent's InvokeModel step. The application never runs agent-cli-adapters: Floci starts it for each request. By default Floci listens only on `127.0.0.1`.
 
@@ -162,6 +172,33 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 
 - `read_timeout` must be larger than Floci's `floci.services.bedrock-runtime.cli.request-timeout-seconds` (default 300).
 - `total_max_attempts=1` turns off retries; `max_attempts=1` still makes one extra attempt and spends quota twice.
+
+### Request flow
+
+Links point to Floci `59fead0e72`, the commit this demo pins.
+
+**Converse and ConverseStream**
+
+1. [BedrockRuntimeController.java:69](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L69) parses the body and checks `messages` and `toolConfig`.
+2. With guardrails on and a `guardrailConfig` in the body, [BedrockRuntimeService.java:51](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L51) checks the input first, and the answer once it comes back. A blocked input gets the guardrail's answer, and no command starts.
+3. [CliBackend.java:131](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L131) looks up an application inference profile's model IDs (an unknown profile is a 400), then [CliBackend.java:355](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) waits for a free slot, starts the command and writes the request to its stdin.
+
+**InvokeModel and InvokeModelWithResponseStream**
+
+1. [BedrockRuntimeController.java:84](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L84) reads the guardrail headers (`X-Amzn-Bedrock-GuardrailIdentifier`, `X-Amzn-Bedrock-GuardrailVersion`) and keeps the body as bytes.
+2. [CliBackend.java:191](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L191) picks the body format by model ID in [InvokeModelFormat.java:54](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/InvokeModelFormat.java#L54): Anthropic Messages for `anthropic` models, OpenAI Chat Completions for `openai` models, a 400 for any other. Then it translates the body to a Converse request.
+3. With guardrails on and a guardrail header, [BedrockRuntimeService.java:65](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L65) checks the translated input through [InvokeModelGuard.java:79](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/InvokeModelGuard.java#L79), as for Converse.
+4. The same [CliBackend.java:355](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) starts the command. Its stdin says `Converse`, or `ConverseStream` for the stream variant.
+5. The Converse answer goes back into the body's format, and the token counts go in the response headers.
+
+Both paths write the same stdin:
+
+```json
+{"protocolVersion": 1, "operation": "Converse", "requestId": "<uuid>", "modelId": "us.anthropic.claude-sonnet-5-5",
+ "request": {"messages": [...], "system": [...], "inferenceConfig": {...}}}
+```
+
+The command answers with one ConverseStream event per line, also for Converse and InvokeModel: Floci builds the single response from them.
 
 <a id="what-it-demonstrates"></a>
 ## What it demonstrates
