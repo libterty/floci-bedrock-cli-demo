@@ -44,7 +44,7 @@
 <a id="quick-start"></a>
 ## 快速開始
 
-要先有從 Floci `main` commit `59fead0e72` 建的 Floci JAR 和 agent-cli-adapters 執行檔，見[建置前置工具](#build-the-prerequisites)。
+要先有從 Floci `2.8.0` 正式版建的 Floci JAR 和 agent-cli-adapters 執行檔，見[建置前置工具](#build-the-prerequisites)。
 
 ```bash
 export FLOCI_JAR=/path/to/floci/target/quarkus-app/quarkus-run.jar
@@ -175,20 +175,20 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 
 ### 請求流程
 
-連結指向這個 demo 鎖定的 Floci commit `59fead0e72`。
+連結指向這個 demo 鎖定的 Floci `2.8.0`。
 
 **Converse 與 ConverseStream**
 
-1. [BedrockRuntimeController.java:69](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L69) 解析 body，檢查 `messages` 與 `toolConfig`。
-2. guardrail 有開、body 又有 `guardrailConfig` 時，[BedrockRuntimeService.java:51](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L51) 先檢查輸入，回答回來後再檢查回答。輸入被擋下就回 guardrail 的回答，不會啟動指令。
-3. [CliBackend.java:131](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L131) 查出 application inference profile 的模型 ID（查不到回 400），再由 [CliBackend.java:355](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) 等空出來的並行名額、啟動指令，把請求寫進 stdin。
+1. [BedrockRuntimeController.java:69](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L69) 解析 body，檢查 `messages` 與 `toolConfig`。
+2. guardrail 有開、body 又有 `guardrailConfig` 時，[BedrockRuntimeService.java:53](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L53) 先檢查輸入，回答回來後再檢查回答。輸入被擋下就回 guardrail 的回答，不會啟動指令。
+3. [CliBackend.java:131](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L131) 查出 application inference profile 的模型 ID（查不到回 400），再由 [CliBackend.java:355](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) 等空出來的並行名額、啟動指令，把請求寫進 stdin。
 
 **InvokeModel 與 InvokeModelWithResponseStream**
 
-1. [BedrockRuntimeController.java:84](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L84) 讀 guardrail header（`X-Amzn-Bedrock-GuardrailIdentifier`、`X-Amzn-Bedrock-GuardrailVersion`），body 當 bytes 留著。
-2. [CliBackend.java:191](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L191) 依模型 ID 在 [InvokeModelFormat.java:54](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/InvokeModelFormat.java#L54) 選 body 格式：`anthropic` 模型用 Anthropic Messages，`openai` 模型用 OpenAI Chat Completions，其他回 400。接著把 body 翻成 Converse request。
-3. guardrail 有開、又有 guardrail header 時，[BedrockRuntimeService.java:65](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L65) 透過 [InvokeModelGuard.java:79](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/InvokeModelGuard.java#L79) 檢查翻好的輸入，跟 Converse 一樣。
-4. 一樣由 [CliBackend.java:355](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) 啟動指令，stdin 寫的是 `Converse`，串流版本是 `ConverseStream`。
+1. [BedrockRuntimeController.java:84](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L84) 讀 guardrail header（`X-Amzn-Bedrock-GuardrailIdentifier`、`X-Amzn-Bedrock-GuardrailVersion`），body 當 bytes 留著。
+2. [CliBackend.java:191](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L191) 依模型 ID 在 [InvokeModelFormat.java:54](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/InvokeModelFormat.java#L54) 選 body 格式：`anthropic` 模型用 Anthropic Messages，`openai` 模型用 OpenAI Chat Completions，其他回 400。接著把 body 翻成 Converse request。
+3. guardrail 有開、又有 guardrail header 時，[BedrockRuntimeService.java:68](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L68) 透過 [InvokeModelGuard.java:79](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/InvokeModelGuard.java#L79) 檢查翻好的輸入，跟 Converse 一樣。
+4. 一樣由 [CliBackend.java:355](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) 啟動指令，stdin 寫的是 `Converse`，串流版本是 `ConverseStream`。
 5. Converse 的回答轉回原本 body 的格式，token 數放在 response header。
 
 兩條路寫進 stdin 的內容一樣：
@@ -237,7 +237,7 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 | `nc` | `make doctor` 與 `make floci-up` 用它檢查埠 |
 | Docker | 只有 `DOCKER=1` 時需要：Docker 與 Compose v2（實測 OrbStack）；見[容器](#containers) |
 
-這個 demo 鎖定 Floci `main` 的 commit `59fead0e72`（2026-12-25，即 `floci/floci:nightly-12252026` 映像檔）：四種 runtime API 的 guardrail 與語意檢查（[floci-io/floci#12101](https://github.com/floci-io/floci/pull/12101)）還沒進正式版。等有正式版包含它們，就換回那個 release tag。Floci 的 release 只附 native 執行檔，`floci/floci` 映像檔也是 native 版，而這個 demo 是用 JVM 版測過的，所以要自己建 JAR。
+這個 demo 鎖定 Floci `2.8.0`（2026-12-31），這是第一個包含四種 runtime API 的 guardrail 與語意檢查（[floci-io/floci#12101](https://github.com/floci-io/floci/pull/12101)）的正式版。Floci 的 release 只附 native 執行檔，`floci/floci` 映像檔也是 native 版，而這個 demo 是用 JVM 版測過的，所以要自己建 JAR。
 
 <a id="build-the-prerequisites"></a>
 ## 建置前置工具
@@ -246,7 +246,7 @@ Floci JAR（從鎖定的 `main` commit 建）：
 
 ```bash
 git clone https://github.com/floci-io/floci.git && cd floci
-git checkout 59fead0e72265537ec19e7342ecd0619922edf3a
+git checkout 2.8.0
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
@@ -323,7 +323,7 @@ make floci-down
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` 會依 `FLOCI_PORT` 設定；只有直接跑腳本時才需要自己設 |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform 用自己的 `region` 變數，預設也是 `us-east-1` |
 | `DOCKER` | 未設定 | `make demo`、`make demo-finish`、`make doctor` | 設成 `1` 時 Floci 改跑在容器裡，不用 JAR；`docker-*` 指令一律用容器。見[容器](#containers) |
-| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | 切在鎖定的 commit、已經建好 `target/quarkus-app` 的 Floci checkout |
+| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | 切在鎖定版本、已經建好 `target/quarkus-app` 的 Floci checkout |
 | `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters 的 checkout，切在 v0.5.0 |
 | `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Floci JVM 映像檔的 tag |
 | `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`、`make docker-up`、`make doctor` | 容器用的映像檔 tag |
@@ -379,11 +379,11 @@ Terraform 變數在 `terraform/variables.tf`：`floci_endpoint`、`region`、`na
 
 映像檔分兩步建，`make docker-build` 一次做完：
 
-1. **Floci 的 JVM 映像檔**：從你切在鎖定 commit 的 Floci checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。adapter 的容器指南預設用 Docker Hub 上的 native 版 `floci/floci:2.7.0`，這個 demo 只在 JVM 映像檔上測過，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
+1. **Floci 的 JVM 映像檔**：從你切在鎖定版本的 Floci checkout（`FLOCI_SRC`）建，tag 是 `floci-cli-backend:local`（約 1.23 GB）。adapter 的容器指南預設用 Docker Hub 上的 native 版 `floci/floci:2.7.0`，這個 demo 只在 JVM 映像檔上測過，所以要自己建。`make docker-build` 用 Floci 的 `docker/Dockerfile.jvm-package` 包你在[建置前置工具](#build-the-prerequisites)已經建好的 `target/quarkus-app`，不在 Docker 裡跑 Maven。
 2. **adapter 映像檔**：從 agent-cli-adapters checkout（`ADAPTER_SRC`，v0.5.0）用它的 `docker/Dockerfile` 建，tag 是 `floci-cli:local`（約 2.26 GB），在 Floci 映像檔上加 adapter、Claude Code 與 Codex CLI。
 
 ```bash
-export FLOCI_SRC=~/workspace/tools/floci-main            # 切在鎖定 commit 的 Floci，已經用 ./mvnw package 建好
+export FLOCI_SRC=~/workspace/tools/floci-main            # 切在鎖定版本的 Floci，已經用 ./mvnw package 建好
 export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # 切在 v0.5.0
 make docker-build              # 第一次要幾分鐘，之後用快取
 make docker-up                 # 容器 floci-bedrock-demo，只綁 127.0.0.1:4566

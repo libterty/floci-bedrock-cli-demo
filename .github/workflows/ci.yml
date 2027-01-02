@@ -17,9 +17,9 @@ permissions:
   contents: read
 
 env:
-  # Built from Floci main 59fead0e72, the commit the README pins (guardrail semantic checks are not in a
-  # release yet). Move to the next release tag once one includes them.
-  FLOCI_IMAGE: floci/floci:nightly-12252026
+  # The Floci release the README pins: 2.8.0 is the first with guardrails on all four runtime APIs and
+  # the semantic checks (floci-io/floci#12101).
+  FLOCI_IMAGE: floci/floci:2.8.0
   TERRAFORM_VERSION: "1.15.8"
   PYTHON_VERSION: "3.13"
 

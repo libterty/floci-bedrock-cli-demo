@@ -44,7 +44,7 @@ Nothing about your code changes shape. The application changes only `endpoint_ur
 <a id="quick-start"></a>
 ## Quick Start
 
-You need a Floci JAR built from Floci `main` at commit `59fead0e72` and the agent-cli-adapters binary first; see [Build the prerequisites](#build-the-prerequisites).
+You need a Floci JAR built from the Floci `2.8.0` release and the agent-cli-adapters binary first; see [Build the prerequisites](#build-the-prerequisites).
 
 ```bash
 export FLOCI_JAR=/path/to/floci/target/quarkus-app/quarkus-run.jar
@@ -175,20 +175,20 @@ boto3.client("bedrock-runtime", endpoint_url="http://localhost:4566", region_nam
 
 ### Request flow
 
-Links point to Floci `59fead0e72`, the commit this demo pins.
+Links point to Floci `2.8.0`, the release this demo pins.
 
 **Converse and ConverseStream**
 
-1. [BedrockRuntimeController.java:69](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L69) parses the body and checks `messages` and `toolConfig`.
-2. With guardrails on and a `guardrailConfig` in the body, [BedrockRuntimeService.java:51](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L51) checks the input first, and the answer once it comes back. A blocked input gets the guardrail's answer, and no command starts.
-3. [CliBackend.java:131](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L131) looks up an application inference profile's model IDs (an unknown profile is a 400), then [CliBackend.java:355](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) waits for a free slot, starts the command and writes the request to its stdin.
+1. [BedrockRuntimeController.java:69](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L69) parses the body and checks `messages` and `toolConfig`.
+2. With guardrails on and a `guardrailConfig` in the body, [BedrockRuntimeService.java:53](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L53) checks the input first, and the answer once it comes back. A blocked input gets the guardrail's answer, and no command starts.
+3. [CliBackend.java:131](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L131) looks up an application inference profile's model IDs (an unknown profile is a 400), then [CliBackend.java:355](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) waits for a free slot, starts the command and writes the request to its stdin.
 
 **InvokeModel and InvokeModelWithResponseStream**
 
-1. [BedrockRuntimeController.java:84](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L84) reads the guardrail headers (`X-Amzn-Bedrock-GuardrailIdentifier`, `X-Amzn-Bedrock-GuardrailVersion`) and keeps the body as bytes.
-2. [CliBackend.java:191](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L191) picks the body format by model ID in [InvokeModelFormat.java:54](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/InvokeModelFormat.java#L54): Anthropic Messages for `anthropic` models, OpenAI Chat Completions for `openai` models, a 400 for any other. Then it translates the body to a Converse request.
-3. With guardrails on and a guardrail header, [BedrockRuntimeService.java:65](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L65) checks the translated input through [InvokeModelGuard.java:79](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/InvokeModelGuard.java#L79), as for Converse.
-4. The same [CliBackend.java:355](https://github.com/floci-io/floci/blob/59fead0e72265537ec19e7342ecd0619922edf3a/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) starts the command. Its stdin says `Converse`, or `ConverseStream` for the stream variant.
+1. [BedrockRuntimeController.java:84](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeController.java#L84) reads the guardrail headers (`X-Amzn-Bedrock-GuardrailIdentifier`, `X-Amzn-Bedrock-GuardrailVersion`) and keeps the body as bytes.
+2. [CliBackend.java:191](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L191) picks the body format by model ID in [InvokeModelFormat.java:54](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/InvokeModelFormat.java#L54): Anthropic Messages for `anthropic` models, OpenAI Chat Completions for `openai` models, a 400 for any other. Then it translates the body to a Converse request.
+3. With guardrails on and a guardrail header, [BedrockRuntimeService.java:68](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/BedrockRuntimeService.java#L68) checks the translated input through [InvokeModelGuard.java:79](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/InvokeModelGuard.java#L79), as for Converse.
+4. The same [CliBackend.java:355](https://github.com/floci-io/floci/blob/1cd945051a05f088541fc1a5a71ab3e256a4ede9/src/main/java/io/floci/aws/services/bedrockruntime/backend/CliBackend.java#L355) starts the command. Its stdin says `Converse`, or `ConverseStream` for the stream variant.
 5. The Converse answer goes back into the body's format, and the token counts go in the response headers.
 
 Both paths write the same stdin:
@@ -237,16 +237,16 @@ The walkthrough, a blocked input, a masked input, a blocked answer and a denied 
 | `nc` | Used by `make doctor` and `make floci-up` to check the port |
 | Docker | Only with `DOCKER=1`: Docker with Compose v2 (tested with OrbStack); see [Containers](#containers) |
 
-This demo is pinned to Floci `main` at commit `59fead0e72` (2026-12-25, the `floci/floci:nightly-12252026` image): guardrails on all four runtime APIs and the semantic checks ([floci-io/floci#12101](https://github.com/floci-io/floci/pull/12101)) are not in a release yet. Move to the next release tag once one includes them. Floci's release assets and `floci/floci` images are native builds, and this demo was tested with a JVM build, so build the JAR yourself.
+This demo is pinned to Floci `2.8.0` (2026-12-31), the first release with guardrails on all four runtime APIs and the semantic checks ([floci-io/floci#12101](https://github.com/floci-io/floci/pull/12101)). Floci's release assets and `floci/floci` images are native builds, and this demo was tested with a JVM build, so build the JAR yourself.
 
 <a id="build-the-prerequisites"></a>
 ## Build the prerequisites
 
-Floci JAR, from the pinned `main` commit:
+Floci JAR, from the `2.8.0` tag:
 
 ```bash
 git clone https://github.com/floci-io/floci.git && cd floci
-git checkout 59fead0e72265537ec19e7342ecd0619922edf3a
+git checkout 2.8.0
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export LC_ALL=C LANG=C MAVEN_OPTS="-Duser.language=en -Duser.country=US"
 ./mvnw -q -DskipTests -Dcheckstyle.skip package
@@ -323,7 +323,7 @@ make floci-down
 | `FLOCI_ENDPOINT` | `http://localhost:4566` | `app/invoke.py` | `make run` sets it from `FLOCI_PORT`; set it yourself only when running the script directly |
 | `AWS_REGION` | `us-east-1` | `app/invoke.py` | Terraform uses its own `region` variable, also `us-east-1` |
 | `DOCKER` | unset | `make demo`, `make demo-finish`, `make doctor` | `1` runs Floci in the container instead of the JAR; `docker-*` targets always use the container. See [Containers](#containers) |
-| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | Floci checkout at the pinned commit with `target/quarkus-app` built |
+| `FLOCI_SRC` | `~/workspace/tools/floci-main` | `make docker-build` | Floci checkout at the pinned release with `target/quarkus-app` built |
 | `ADAPTER_SRC` | `~/workspace/tools/agent-cli-adapters` | `make docker-build` | agent-cli-adapters checkout, at v0.5.0 |
 | `FLOCI_BASE_IMAGE` | `floci-cli-backend:local` | `make docker-build` | Tag of the Floci JVM image |
 | `FLOCI_CLI_IMAGE` | `floci-cli:local` | `make docker-build`, `make docker-up`, `make doctor` | Tag of the image the container runs |
@@ -379,11 +379,11 @@ These wait on Floci fixes.
 
 The image is built in two steps, both by `make docker-build`:
 
-1. **Floci JVM image** from your Floci checkout at the pinned commit (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The adapter's container guide starts from the published native image `floci/floci:2.7.0`; this demo has only been tested on the JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
+1. **Floci JVM image** from your Floci checkout at the pinned release (`FLOCI_SRC`), tagged `floci-cli-backend:local` (about 1.23 GB). The adapter's container guide starts from the published native image `floci/floci:2.7.0`; this demo has only been tested on the JVM image, so build it yourself. `make docker-build` packages the `target/quarkus-app` you already built in [Build the prerequisites](#build-the-prerequisites) with Floci's `docker/Dockerfile.jvm-package`; it does not run Maven in Docker.
 2. **Adapter image** from the agent-cli-adapters checkout (`ADAPTER_SRC`, at v0.5.0) with its `docker/Dockerfile`, tagged `floci-cli:local` (about 2.26 GB). It adds the adapter, Claude Code and the Codex CLI on top of the Floci image.
 
 ```bash
-export FLOCI_SRC=~/workspace/tools/floci-main            # Floci at the pinned commit, built with ./mvnw package
+export FLOCI_SRC=~/workspace/tools/floci-main            # Floci at the pinned release, built with ./mvnw package
 export ADAPTER_SRC=~/workspace/tools/agent-cli-adapters  # checked out at v0.5.0
 make docker-build              # first run: a few minutes; later runs reuse the cache
 make docker-up                 # container floci-bedrock-demo on 127.0.0.1:4566 only
